@@ -117,43 +117,65 @@ class DripService {
     };
   }
 
-  async fetchJsonWithFallback(candidates, options, { logLabel = 'request', suppress404 = true } = {}) {
+  async fetchJsonWithFallback(candidates, options, {
+    logLabel = 'request',
+    suppress404 = true,
+    transientRetries = 0,
+    retryDelayMs = 250
+  } = {}) {
     let lastError = null;
+    const transientStatuses = new Set([408, 425, 429, 500, 502, 503, 504]);
 
     for (const url of candidates) {
-      let result;
+      for (let attempt = 0; attempt <= transientRetries; attempt += 1) {
+        let result;
 
-      try {
-        result = await this.requestJson(url, options);
-      } catch (error) {
-        lastError = error;
-        this.log(`${logLabel} network failure`, {
+        try {
+          result = await this.requestJson(url, options);
+        } catch (error) {
+          lastError = error;
+          this.log(`${logLabel} network failure`, {
+            url,
+            attempt: attempt + 1,
+            message: error?.message || String(error)
+          });
+
+          if (attempt < transientRetries) {
+            await new Promise(resolve => setTimeout(resolve, retryDelayMs * (attempt + 1)));
+          }
+          continue;
+        }
+
+        if (result.ok) {
+          return result;
+        }
+
+        lastError = new Error(result.data?.message || result.rawBody || `HTTP ${result.status}`);
+        lastError.status = result.status;
+        lastError.data = result.data;
+        lastError.url = url;
+
+        const shouldTryAnotherRoute = (result.status === 404 && suppress404)
+          || transientStatuses.has(result.status);
+
+        this.log(`${logLabel} failure`, {
           url,
-          message: error?.message || String(error)
+          attempt: attempt + 1,
+          status: result.status,
+          body: result.rawBody || result.data
         });
-        continue;
+
+        if (!shouldTryAnotherRoute) {
+          throw lastError;
+        }
+
+        if (transientStatuses.has(result.status) && attempt < transientRetries) {
+          await new Promise(resolve => setTimeout(resolve, retryDelayMs * (attempt + 1)));
+          continue;
+        }
+
+        break;
       }
-
-      if (result.ok) {
-        return result;
-      }
-
-      lastError = new Error(result.data?.message || result.rawBody || `HTTP ${result.status}`);
-      lastError.status = result.status;
-      lastError.data = result.data;
-      lastError.url = url;
-
-      if (result.status === 404 && suppress404) {
-        continue;
-      }
-
-      this.log(`${logLabel} failure`, {
-        url,
-        status: result.status,
-        body: result.rawBody || result.data
-      });
-
-      throw lastError;
     }
 
     throw lastError || new Error('DRIP request failed');
@@ -174,7 +196,11 @@ class DripService {
     const { data, url } = await this.fetchJsonWithFallback(
       routes,
       { headers: this.getHeaders() },
-      { logLabel: 'member search', suppress404: true }
+      {
+        logLabel: 'member search',
+        suppress404: true,
+        transientRetries: 2
+      }
     );
 
     const member = data?.data?.[0] || null;
