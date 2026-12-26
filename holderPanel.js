@@ -6,7 +6,7 @@ const rules = [
   ["1102228170796695552", "skin", "electro"],
   ["1245834621736980572", "hat", "pomade"],
   ["1274706144920862762", "hands", "coffee", "jedicoffee"],
-  ["1274706144920862762", "hat", "coffeehat", "coffee"],
+  ["1274706144920862762", "hat", "coffeehat", "coffee", "coffeetogo"],
   ["1236023424971837532", "hands", "bat"],
   ["1102229603352850482", "clothes", "poker"],
 ];
@@ -20,7 +20,7 @@ function traits(attrs) {
   const found = new Set(),
     keys = new Set();
   for (const a of attrs) {
-    const k = normalize(a.trait_type),
+    const k = normalize(a.trait_type).replace(/^hats$/, "hat"),
       v = normalize(a.value);
     if (!k || !v) throw Error("Incomplete attribute");
     keys.add(k);
@@ -34,10 +34,7 @@ function traits(attrs) {
       if (k === type && values.some((x) => v === x || v === x + k))
         found.add(id);
   }
-  if (
-    !found.has(all[0]) &&
-    !["skin", "hands", "hat", "clothes"].every((k) => keys.has(k))
-  )
+  if (!found.has(all[0]) && !["skin", "clothes"].every((k) => keys.has(k)))
     throw Error("Unknown trait schema");
   return found;
 }
@@ -56,6 +53,43 @@ async function api(method, params) {
   if (!res.ok) throw Error("NFT HTTP " + res.status);
   return res.json();
 }
+const cache = new Map();
+async function resolve(nft, item) {
+  const token = BigInt(item.tokenId).toString();
+  const key = nft.target + ":" + token;
+  try {
+    return traits(item.raw?.metadata?.attributes);
+  } catch {}
+  if (cache.has(key)) return cache.get(key);
+  const contract = new (require("ethers").Contract)(
+    nft.target,
+    ["function tokenURI(uint256) view returns(string)"],
+    nft.runner,
+  );
+  const uri = await contract.tokenURI(token);
+  const match = uri.match(
+    /^(?:ipfs:\/\/(?:ipfs\/)?|https:\/\/[^/]+\/ipfs\/)([a-zA-Z0-9]+\/[a-zA-Z0-9_.-]+)$/,
+  );
+  if (!match) throw Error("Unsupported token URI");
+  for (const gateway of [
+    "https://ipfs.io/ipfs/",
+    "https://gateway.pinata.cloud/ipfs/",
+    "https://dweb.link/ipfs/",
+  ]) {
+    try {
+      const res = await fetch(gateway + match[1], {
+        signal: AbortSignal.timeout(6000),
+        redirect: "error",
+      });
+      if (!res.ok) continue;
+      const found = traits((await res.json()).attributes);
+      cache.set(key, found);
+      return found;
+    } catch {}
+  }
+  throw Error("Missing metadata");
+}
+
 async function lookup(nft, owner, total, blockTag, read = api) {
   const matches = new Set(),
     ids = new Set(),
@@ -76,7 +110,7 @@ async function lookup(nft, owner, total, blockTag, read = api) {
       const token = BigInt(item.tokenId).toString();
       if (ids.has(token)) throw Error("Duplicate NFT");
       ids.add(token);
-      for (const id of traits(item.raw?.metadata?.attributes)) matches.add(id);
+      for (const id of await resolve(nft, item)) matches.add(id);
     }
     pageKey = page.pageKey;
     if (seen.has(pageKey) || ids.size > total || seen.size > 100)
@@ -193,6 +227,16 @@ async function inspect(nft) {
     console.warn("Holder RPC failed", e.code);
   }
   try {
+    const contract = new (require("ethers").Contract)(
+      nft.target,
+      ["function tokenURI(uint256) view returns(string)"],
+      nft.runner,
+    );
+    console.log(
+      "Holder tokenURI",
+      String(await contract.tokenURI(150)).slice(0, 200),
+    );
+    const missing = [];
     const counts = {},
       keys = {},
       samples = new Set();
@@ -226,7 +270,16 @@ async function inspect(nft) {
         try {
           traits(attrs);
           valid++;
-        } catch {}
+        } catch {
+          missing.push(x);
+          if (missing.length === 1)
+            console.log(
+              "Holder missing sample",
+              x.tokenId,
+              x.raw?.error?.slice?.(0, 150),
+              JSON.stringify(attrs)?.slice(0, 200),
+            );
+        }
       }
       if (i === 2)
         console.log(
@@ -244,6 +297,16 @@ async function inspect(nft) {
       JSON.stringify(keys).slice(0, 800),
       JSON.stringify(counts).slice(0, 900),
     );
+    console.log("Holder missing count", missing.length);
+    if (missing.length)
+      resolve(nft, missing[0])
+        .then(() => console.log("Holder fallback passed"))
+        .catch((e) =>
+          console.warn(
+            "Holder fallback failed",
+            e.code || e.message.slice(0, 32),
+          ),
+        );
     const wallet = await nft.ownerOf(150);
     const total = await nft.balanceOf(wallet);
     if (total <= 100n)
@@ -255,7 +318,7 @@ async function inspect(nft) {
   } catch (e) {
     console.warn(
       "Holder metadata unavailable",
-      e.message.startsWith("NFT HTTP") ? e.message : "response error",
+      e.code || e.message.split("https")[0].slice(0, 70),
     );
   }
 }
