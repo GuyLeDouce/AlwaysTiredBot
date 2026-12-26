@@ -35,3 +35,25 @@ test("change tier and remove on sale, preserve other roles", async () => {
   await applyTier(member, 0n);
   assert.deepEqual([...cache], ["team"]);
 });
+test("stacked tiers collapse to one while traits and unrelated roles stay intact", async () => {
+  const { all } = require("./holderPanel");
+  const lower = [1, 3, 6, 11, 20, 40].map(tier);
+  const keep = new Set(["team", ...all, tier(191)]);
+  const cache = new Set([...keep, ...lower]);
+  const removed = [];
+  const member = {
+    roles: {
+      cache,
+      add: () => assert.fail("unexpected add"),
+      remove: (id) => {
+        removed.push(id);
+        cache.delete(id);
+      },
+    },
+  };
+  for (let pass = 0; pass < 2; pass++) {
+    await applyTier(member, 191n, new Set(all));
+    assert.deepEqual(removed, lower);
+    assert.deepEqual(cache, keep);
+  }
+});
