@@ -93,3 +93,24 @@ test("preview panel persists and updates in place", async () => {
   assert.equal(posts, 1);
   assert.equal(edits, 1);
 });
+test("published keys, optional hands and unrelated Fire attributes", () => {
+  assert.deepEqual(
+    [...traits([{ trait_type: "1 on 1", value: "TV Head" }])],
+    [all[0]],
+  );
+  const base = [
+    { trait_type: "Skin", value: "Pale" },
+    { trait_type: "Clothes", value: "Coffee Sick" },
+    { trait_type: "Cheeks", value: "Fire" },
+  ];
+  assert.equal(traits(base).size, 0);
+  for (const [value, id] of [
+    ["Pomade", 4],
+    ["Coffee to go", 5],
+    ["Coffeehat", 5],
+  ])
+    assert.deepEqual(
+      [...traits([...base, { trait_type: "Hats", value }])],
+      [all[id]],
+    );
+});
