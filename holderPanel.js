@@ -149,13 +149,11 @@ function panel(live) {
         title: "☾  Always Tired  •  Holder roles",
         color: 0xb9a6ff,
         description:
-          (live
-            ? ""
-            : "**Preview • MEE6 still handles roles.**\nTesting here won’t change your roles.\n\n") +
+          (live ? "" : "**Role updates are paused.**\n\n") +
           (paused
             ? "**Wallet verification paused**\nCancel any outstanding signing requests. Never bypass a wallet warning."
-            : "**Verify Wallet**\nPublic beta • Only use verify.alwaystirednfts.com. Check your Discord ID before signing the free login message. Your private link expires in five minutes.\n\n**Cancel if you see any warning, transaction or token approval.** Report issues with a cropped screenshot. Hide private links, QR codes and wallet details.") +
-          "\n\n**Refresh Roles**\nCheck your combined NFT count, all earned holder tiers and trait roles.\n\n**Manage Wallets**\nView or disconnect your wallets privately.\n\n**Wallet Lookup**\nPaste a public address to check NFTs without linking it or earning roles.",
+            : "**1 · Open Home Base**\nTap **Verify Wallet**, then **Open Home Base** in the reply only you can see. Use the same browser throughout. Finish within 14 minutes or start again here.\n\n**2 · Connect both accounts in either order**\nUse your Discord account and WalletConnect or browser wallet sign-in. Expect Discord to request your identity and your wallet to request a free sign-in message. Wallet-only access works on the site but won’t grant roles.\n\n**3 · Confirm your accounts**\nCheck the Discord ID and wallet address, then tap **Link wallet & refresh roles**. Wait for the success screen. You’ll return here for a private receipt, even if nothing changed. If your phone stays on the site, tap **Open Discord app** or come back here and use **Refresh Roles**.\n\n**Stay safe**\nOnly use alwaystirednfts.com, verify.alwaystirednfts.com and Discord’s own login. Cancel any warning, payment, transaction or token approval. Never share a seed phrase, login link or QR code.") +
+          "\n\n**Refresh Roles** · Recheck all linked wallets without signing. Discord grants every qualifying holder tier and trait role. Roles can change when NFTs move. Home Base shows your highest tier.\n**Manage Wallets** · View or unlink wallets.\n**Wallet Lookup** · Check a public address without linking it or earning roles.",
       },
     ],
     components: [
