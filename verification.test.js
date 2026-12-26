@@ -1,27 +1,21 @@
 const test = require("node:test"),
   assert = require("node:assert/strict");
-const { Wallet } = require("ethers");
-const { tier, applyTier, challenges } = require("./verification");
-test("signer, session binding, expiry and replay", async () => {
-  const w = Wallet.createRandom(),
-    p = challenges("https://example.org");
-  const k = p.issue("123"),
-    sig = await w.signMessage(p.message(k, w.address));
-  assert.throws(() => p.consume(k, Wallet.createRandom().address, sig));
-  assert.throws(() => p.consume(p.issue("456"), w.address, sig));
-  assert.equal(p.consume(k, w.address, sig), "123");
-  assert.throws(() => p.consume(k, w.address, sig));
-  const other = p.issue("123");
-  p.issue("123");
-  assert.throws(() => p.message(other, w.address));
-  const time = Date.now,
-    key = p.issue("999");
-  try {
-    Date.now = () => time() + 300001;
-    assert.throws(() => p.message(key, w.address));
-  } finally {
-    Date.now = time;
-  }
+const { tier, applyTier, parseAddress, walletForm } = require("./verification");
+test("address modal accepts only a public Ethereum address", () => {
+  const address = "0x3CCBd9C381742c04D81332b5db461951672F6A99";
+  assert.equal(parseAddress(" " + address + " "), address.toLowerCase());
+  for (const bad of [
+    "",
+    "0x123",
+    "0x" + "0".repeat(40),
+    "0x" + "f".repeat(64),
+    address.replace("CC", "cc"),
+  ])
+    assert.equal(parseAddress(bad), null);
+  const modal = walletForm();
+  assert.equal(modal.custom_id, "at:paste");
+  assert.equal(modal.components.length, 1);
+  assert.equal(modal.components[0].components[0].max_length, 44);
 });
 test("12 tiers and upper limits", () => {
   assert.equal(tier(0n), undefined);
