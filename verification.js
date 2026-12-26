@@ -80,6 +80,42 @@ async function applyTier(member, n, traits = null) {
     if (!earned.includes(role) && member.roles.cache.has(role))
       await member.roles.remove(role);
 }
+function roleReceipt(count,before,after) {
+  const tracked=[...roles,...ui.all];
+  const added=tracked.filter(r=>after.has(r)&&!before.has(r));
+  const removed=tracked.filter(r=>before.has(r)&&!after.has(r));
+  const kept=tracked.filter(r=>before.has(r)&&after.has(r));
+  const lines=["**Always Tired • Wallet connected**",
+    String(count)+" NFTs across linked wallets • "+(added.length||removed.length?"Roles updated":"Roles unchanged")];
+  for(const [label,list] of [["Added",added],["Removed",removed],["Unchanged",kept]])
+    if(list.length)lines.push("**"+label+"** "+list.map(r=>"<@&"+r+">").join(" "));
+  if(lines.length===2)lines.push("No holder or trait roles.");
+  return lines.join("\n");
+}
+function receiptStore(){
+  const entries=new Map();
+  return {
+    issue(i){
+      const key=require("node:crypto").randomBytes(24).toString("hex");
+      entries.set(key,i);
+      setTimeout(()=>entries.delete(key),14*60000).unref();
+      return key;
+    },
+    async deliver(key,id,content){
+      const i=entries.get(key);
+      if(!i || i.user.id!==id || !content)return "unavailable";
+      entries.delete(key);
+      try{
+        await i.editReply({content,components:[],allowedMentions:{parse:[]}});
+        console.log("Private verification receipt delivered");
+        return "delivered";
+      }catch{
+        console.warn("Private verification receipt unavailable");
+        return "unavailable";
+      }
+    }
+  };
+}
 function install(client, pool, guildId, contract) {
   if (!enabled) return;
   const rpc = new JsonRpcProvider(process.env.HOLDER_RPC_URL, 1);
@@ -97,7 +133,8 @@ function install(client, pool, guildId, contract) {
   const query = (sql, args) => pool.query(sql, args).then((r) => r.rows);
   let ready = false,
     service;
-  async function sync(id, lookupAddress = null, pilot = false) {
+  const receipts=receiptStore();
+  async function sync(id, lookupAddress = null, pilot = false, capture = null) {
     const db = await pool.connect();
     try {
       await db.query("BEGIN");
@@ -138,6 +175,7 @@ function install(client, pool, guildId, contract) {
             !matches)
         )
           throw Error("Private check unavailable");
+        const before=capture && new Set(member.roles.cache.keys());
         await applyTier(member, count, matches);
         {
           const earned = tiers(count);
@@ -152,6 +190,7 @@ function install(client, pool, guildId, contract) {
               ))
           )
             throw Error("Role mismatch");
+          if(capture && matches)capture.content=roleReceipt(count,before,updated.roles.cache);
           if (id === process.env.HOLDER_TEST_USER)
             console.log(
               "Holder tiers confirmed",
@@ -220,8 +259,8 @@ function install(client, pool, guildId, contract) {
         );
       if (action === "verify") {
         if (service?.websitePilot && id===service.websitePilot) return await i.editReply({
-          content: "Private Home Base test • Sign in with Discord and your wallet in either order. Confirm both accounts on the site to refresh roles. Cancel any wallet warning.",
-          components: [{type:1,components:[{type:2,style:5,label:"Open Home Base",url:"https://alwaystirednfts.com/#pilot"}]}]
+          content: "Private Home Base test • Sign in with Discord and your wallet in either order. Confirm both accounts within 14 minutes. Your private role receipt will appear here. Cancel any wallet warning.",
+          components: [{type:1,components:[{type:2,style:5,label:"Open Home Base",url:"https://alwaystirednfts.com/#pilot/"+receipts.issue(i)}]}]
         });
         const url = service?.issue?.(id);
         if (!url)
@@ -314,7 +353,7 @@ function install(client, pool, guildId, contract) {
   client.once(Events.ClientReady, async () => {
     try {
       await query(auth.schema);
-      service = auth.start(query, sync);
+      service = auth.start(query, sync, receipts);
       ready = true;
       ui.inspect(nft).catch(() => {});
       ui.publish(client, guildId, live, query, roles).catch((e) =>
@@ -342,6 +381,7 @@ function install(client, pool, guildId, contract) {
   });
 }
 module.exports = {
+  roleReceipt, receiptStore,
   commands,
   install,
   parseAddress,
