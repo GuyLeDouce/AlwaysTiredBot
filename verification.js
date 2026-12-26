@@ -98,7 +98,7 @@ function install(client, pool, guildId, contract) {
   const query = (sql, args) => pool.query(sql, args).then((r) => r.rows);
   let ready = false,
     service;
-  async function sync(id, lookupAddress = null) {
+  async function sync(id, lookupAddress = null, pilot = false) {
     const db = await pool.connect();
     try {
       await db.query("BEGIN");
@@ -128,10 +128,37 @@ function install(client, pool, guildId, contract) {
             matches = null;
           }
       }
-      if (live && !lookupAddress) {
+      if ((live || pilot) && !lookupAddress) {
         const guild = await client.guilds.fetch(guildId);
         const member = await guild.members.fetch({ user: id, force: true });
+        if (
+          pilot &&
+          (!auth.previewAllowed(id) ||
+            process.env.HOLDER_TEST_SIGN !== "true" ||
+            !rows.length ||
+            !matches)
+        )
+          throw Error("Private check unavailable");
         await applyTier(member, count, matches);
+        if (pilot) {
+          const updated = await guild.members.fetch({ user: id, force: true });
+          if (
+            roles.some(
+              (role) =>
+                updated.roles.cache.has(role) !== (role === tier(count)),
+            ) ||
+            [...ui.all].some(
+              (role) => updated.roles.cache.has(role) !== matches.has(role),
+            )
+          )
+            throw Error("Role mismatch");
+          console.log(
+            "Private holder test verified",
+            String(count),
+            tier(count),
+            [...matches].join(","),
+          );
+        }
         if (!rows.length)
           await db.query("DELETE FROM at_signed_users WHERE discord_id=$1", [
             id,
