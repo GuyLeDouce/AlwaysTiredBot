@@ -55,7 +55,7 @@ function homeBase(query, projectId, now = Date.now, pilot = {}) {
         raw += chunk;
         if (raw.length > 1200) return send(413,{});
       }
-      const {key, proof, address, signature, mode, testing, discord} = JSON.parse(raw);
+      const {key, proof, address, signature, mode, testing, discord, receiptKey} = JSON.parse(raw);
       if (req.url === "/base/oauth") {
         if(!pilot.id || states.size>=256) return send(503,{});
         const verifier=token(), secret=token();
@@ -78,7 +78,9 @@ function homeBase(query, projectId, now = Date.now, pilot = {}) {
         states.delete(discord);
         states.delete(proof);
         try {
-          const result=await pilot.link(pilot.id,address);
+          const key=typeof receiptKey==="string" && /^[a-f0-9]{48}$/.test(receiptKey)?receiptKey:null;
+          const result=await pilot.link(pilot.id,address,key);
+          if(typeof result==="object")return send(200,result);
           return send(200,{result});
         } catch { return send(503,{}); }
       }
