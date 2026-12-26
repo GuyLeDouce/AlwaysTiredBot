@@ -36,3 +36,62 @@ test('Home Base public sign-in, no linking or writes',async t=>{
  assert.equal((await post('wallet',{key:fresh.key})).status,410)
  assert.equal(calls,2)
 })
+test('private Discord OAuth and wallet proofs work in either order',async()=>{
+ const id='826581856400179210', a=Wallet.createRandom()
+ let user=id,links=0,time=Date.now(),challenge
+ const route=homeBase(async()=>[],'demo',()=>time,{id,
+  async request(url,opts){
+   if(url.endsWith('/token')){
+    assert.equal(require('node:crypto').createHash('sha256').update(opts.body.get('code_verifier')).digest('base64url'),challenge)
+    return {ok:true,json:async()=>({access_token:'test'})}
+   }
+   assert.equal(opts.headers.Authorization,'Bearer test')
+   return {ok:true,json:async()=>({id:user})}
+  },
+  async link(who,address){assert.equal(who,id);assert.equal(address,a.address.toLowerCase());links++;return 'synced'}
+ })
+ function post(path,data={},origin=path==='wallet'?wallet:site){
+  return route({url:'/base/'+path,headers:{origin,'content-type':'text/plain'},method:'POST',async *[Symbol.asyncIterator](){yield JSON.stringify(data)}},{setHeader(){}},(status,x)=>({status,...x}))
+ }
+ async function oauth(){
+  const {secret,url}=await post('oauth'),params=new URL(url).searchParams
+  challenge=params.get('code_challenge')
+  assert.equal(params.get('scope'),'identify')
+  let location
+  async function cb(state){
+   await route.callback({url:'/discord/callback?code=mock&state='+state},{writeHead(_,h){location=h.Location},end(){}})
+   return location.split('/').pop()
+  }
+  assert.equal(await cb('invalid'),'expired')
+  const key=await cb(params.get('state'))
+  assert.equal(await cb(params.get('state')),'expired')
+  if(user!==id){assert.equal(key,'restricted');return}
+  assert.equal((await post('discord',{key,proof:'wrong'})).status,403)
+  const d=await post('discord',{key,proof:secret})
+  assert.equal(d.id,id)
+  assert.equal((await post('discord',{key,proof:secret})).status,403)
+  return d.discord
+ }
+ async function sign(){
+  const {key,secret}=await post('start',{testing:true}),address=a.address
+  const {message}=await post('wallet',{key,address})
+  const {url}=await post('wallet',{key,address,signature:await a.signMessage(message)})
+  return (await post('return',{key:url.split('/').pop(),proof:secret})).walletProof
+ }
+ user='other';await oauth();user=id
+ for(const first of [true,false]){
+  let discord,proof
+  if(first)discord=await oauth()
+  proof=await sign()
+  if(!first)discord=await oauth()
+  const pair={discord,proof,address:a.address.toLowerCase()}
+  assert.equal((await post('link',{...pair,address:'wrong'})).status,403)
+  assert.equal((await post('link',pair,'https://www.alwaystirednfts.com')).status,403)
+  assert.equal((await post('link',pair)).result,'synced')
+  assert.equal((await post('link',pair)).status,403)
+ }
+ const discord=await oauth(),proof=await sign()
+ time+=901000
+ assert.equal((await post('link',{discord,proof,address:a.address.toLowerCase()})).status,403)
+ assert.equal(links,2)
+})

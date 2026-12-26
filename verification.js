@@ -219,6 +219,10 @@ function install(client, pool, guildId, contract) {
           "Verification is starting. Try again shortly.",
         );
       if (action === "verify") {
+        if (service?.websitePilot && id===service.websitePilot) return await i.editReply({
+          content: "Private Home Base test • Sign in with Discord and your wallet in either order. Confirm both accounts on the site to refresh roles. Cancel any wallet warning.",
+          components: [{type:1,components:[{type:2,style:5,label:"Open Home Base",url:"https://alwaystirednfts.com/#pilot"}]}]
+        });
         const url = service?.issue?.(id);
         if (!url)
           return await i.editReply(
