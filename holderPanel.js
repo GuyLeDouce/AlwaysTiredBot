@@ -25,9 +25,9 @@ function traits(attrs) {
     if (!k || !v) throw Error("Incomplete attribute");
     keys.add(k);
     if (
-      (["1/1", "oneofone", "1of1"].includes(k) &&
+      (["1/1", "oneofone", "1of1", "1on1"].includes(k) &&
         !["none", "false", "no", "0"].includes(v)) ||
-      ["1/1", "oneofone", "1of1"].includes(v)
+      ["1/1", "oneofone", "1of1", "1on1"].includes(v)
     )
       found.add(all[0]);
     for (const [id, type, ...values] of rules)
@@ -123,10 +123,43 @@ function panel(live) {
     allowedMentions: { parse: [] },
   };
 }
-async function publish(client, guildId, live, query, roles) {
+async function publish(...args) {
+  try {
+    return await post(...args);
+  } catch (e) {
+    if (![50001, 50013].includes(e.code)) throw e;
+    console.warn("Holder panel awaiting channel permissions", e.code);
+    setTimeout(
+      () =>
+        publish(...args).catch((e) =>
+          console.warn("Holder retry failed", e.code),
+        ),
+      180000,
+    ).unref();
+  }
+}
+async function post(client, guildId, live, query, roles) {
   const c = await client.channels.fetch(channelId);
   if (c.guildId !== guildId) throw Error("Wrong server");
   const serverRoles = await c.guild.roles.fetch();
+  if (c.guild.members) {
+    const bot = await c.guild.members.fetchMe();
+    const permissions = c.permissionsFor(bot);
+    console.log(
+      "Holder permission audit",
+      JSON.stringify({
+        name: c.name,
+        manage: bot.permissions.has("ManageRoles"),
+        top: bot.roles.highest.position,
+        missing: permissions.missing([
+          "ViewChannel",
+          "ReadMessageHistory",
+          "SendMessages",
+          "EmbedLinks",
+        ]),
+      }),
+    );
+  }
   const missing = [...roles, ...all].filter((id) => !serverRoles.has(id));
   console.log(
     "Holder role audit missing:",
@@ -160,25 +193,65 @@ async function inspect(nft) {
     console.warn("Holder RPC failed", e.code);
   }
   try {
-    const data = await api("getNFTsForContract", {
-      contractAddress: nft.target,
-      withMetadata: "true",
-      limit: 100,
-    });
-    const attrs = data.nfts.map((x) => x.raw?.metadata?.attributes);
-    console.log(
-      "Holder trait sample",
-      JSON.stringify(attrs[0])?.slice(0, 650),
-      "valid",
-      attrs.filter((a) => {
-        try {
-          traits(a);
-          return true;
-        } catch {
-          return false;
+    const counts = {},
+      keys = {},
+      samples = new Set();
+    let valid = 0,
+      num = 0,
+      startToken;
+    for (let i = 0; i < 85; i++) {
+      const data = await api("getNFTsForContract", {
+        contractAddress: nft.target,
+        withMetadata: "true",
+        limit: 100,
+        ...(startToken ? { startToken } : {}),
+      });
+      for (const x of data.nfts) {
+        const attrs = x.raw?.metadata?.attributes;
+        if (samples.has(x.tokenId)) throw Error("duplicate token");
+        samples.add(x.tokenId);
+        if (num === 0 || num === 150)
+          console.log(
+            "Holder sample",
+            x.tokenId,
+            JSON.stringify(attrs)?.slice(0, 700),
+          );
+        num++;
+        for (const a of attrs || []) {
+          const k = a.trait_type;
+          keys[k] = (keys[k] || 0) + 1;
+          if (/fire|rainbow|electro|pomade|coffee|bat$|poker/i.test(a.value))
+            counts[k + "." + a.value] = (counts[k + "." + a.value] || 0) + 1;
         }
-      }).length,
+        try {
+          traits(attrs);
+          valid++;
+        } catch {}
+      }
+      if (i === 2)
+        console.log(
+          "Holder early audit",
+          JSON.stringify({ keys, counts }).slice(0, 900),
+        );
+      startToken = data.pageKey;
+      if (!startToken) break;
+      await new Promise((r) => setTimeout(r, 350));
+    }
+    console.log(
+      "Holder trait audit",
+      num,
+      valid,
+      JSON.stringify(keys).slice(0, 800),
+      JSON.stringify(counts).slice(0, 900),
     );
+    const wallet = await nft.ownerOf(150);
+    const total = await nft.balanceOf(wallet);
+    if (total <= 100n)
+      console.log(
+        "Holder owner lookup passed",
+        (await lookup(nft, wallet, total, await nft.runner.getBlockNumber()))
+          .size,
+      );
   } catch (e) {
     console.warn(
       "Holder metadata unavailable",
