@@ -1,3 +1,4 @@
+const previewPath = location.pathname === "/preview";
 const key = location.hash.slice(1);
 history.replaceState(null, "", "/");
 const el = (id) => document.getElementById(id);
@@ -79,30 +80,51 @@ sign.onclick = async () => {
       Array.from(new TextEncoder().encode(message), (x) =>
         x.toString(16).padStart(2, "0"),
       ).join("");
-    status.textContent = "Confirm the message in your wallet.";
+    if (previewPath !== !!config.preview) throw Error();
+    status.textContent = config.preview
+      ? "Check for a warning and cancel in MetaMask. Do not sign."
+      : "Confirm the message in your wallet.";
     const sig = await provider.request({
       method: "personal_sign",
       params: [hex, address],
     });
+    if (config.preview) {
+      status.textContent =
+        "Test ended. No signature submitted. Close this tab.";
+      return;
+    }
     await post({ address, sig });
     sign.hidden = true;
     status.textContent =
       "Verified. Return to Discord and choose Refresh Roles.";
     if (remote?.session) remote.disconnect().catch(() => {});
   } catch (e) {
-    status.textContent =
-      e.code === 4001
+    status.textContent = config?.preview
+      ? "Test ended. No signature submitted. Close this tab."
+      : e.code === 4001
         ? "Signature cancelled. You can retry."
         : e.message?.startsWith("Already verified")
           ? e.message
           : "Verification incomplete. Start again in Discord if the link expired.";
   } finally {
+    if (config?.preview) {
+      sign.hidden = true;
+      if (remote?.session) remote.disconnect().catch(() => {});
+    }
     busy(false);
   }
 };
 wc.onclick = () => connect(true);
 local.onclick = () => connect(false);
 async function init() {
+  if (previewPath) {
+    document.querySelector("h1").textContent = "MetaMask warning test";
+    document.querySelector("main p").textContent =
+      "Look for a warning, then cancel. Do not sign or acknowledge any alert.";
+    document.querySelector("main > small").textContent =
+      "This test cannot link a wallet or change roles.";
+    sign.textContent = "Open prompt to inspect";
+  }
   if (key === "check") {
     document.querySelector("h1").textContent = "WalletConnect test";
     document.querySelector("main p").textContent =
@@ -125,6 +147,7 @@ async function init() {
   }
   try {
     config = await post();
+    if (previewPath !== !!config.preview) throw Error();
     document.querySelector("section").hidden = false;
     document.querySelector("strong").textContent = config.id;
     wc.hidden = !config.projectId;
