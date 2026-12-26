@@ -81,67 +81,6 @@ async function applyTier(member, n, traits = null) {
     if (role !== next && member.roles.cache.has(role))
       await member.roles.remove(role);
 }
-async function compareSignedRoles(client,guildId,nft,query){
- const guild=await client.guilds.fetch(guildId)
- const defs=await guild.roles.fetch()
- const managed=[...roles,...ui.all]
- const name=id=>defs.get(id)?.name||id
- const candidates=await query('SELECT discord_id FROM at_signed_wallets GROUP BY discord_id ORDER BY max(verified_at) DESC LIMIT 25')
- const people=[]
- for(const {discord_id} of candidates){
-  const m=await guild.members.fetch({user:discord_id,force:true}).catch(()=>null)
-  if(!m)continue
-  const match=[m.displayName,m.user.username,m.user.globalName].some(n=>/guyledouce|hellscreeper|nelson evans/i.test(String(n).replace(/[^a-z ]/gi,'').replace(/guy le douce/i,'guyledouce')))
-  if(match||m.id===guild.ownerId||candidates.length===1)people.push({m,match})
- }
- console.log('AT check scope',candidates.length,people.length)
- for(const {m,match} of people){
-  if(!match&&people.some(x=>x.match))continue
-  const wallets=await query('SELECT address FROM at_signed_wallets WHERE discord_id=$1',[m.id])
-  const blockTag=await nft.runner.getBlockNumber()
-  const actual=managed.filter(id=>m.roles.cache.has(id))
-  const label=match?'matched handle':m.id===guild.ownerId?'guild owner':'sole signer'
-  console.log('AT check member',label,m.user.username,'wallets',wallets.length,'roles',JSON.stringify(actual.map(name)))
-  const counts=ui.all.map(()=>0)
-  const [cached]=await query("SELECT results FROM at_trait_cache WHERE version LIKE 'v1:' || $1 || ':%' LIMIT 1",[nft.target])
-  let sum=0n
-  const matches=new Set()
-  for(const {address} of wallets){
-   const total=await nft.balanceOf(address,{blockTag})
-   sum+=total
-   console.log('AT check balance',String(total),'block',blockTag)
-   const tokens=new Set()
-   async function read(method,params){
-    const url=new URL('https://eth-mainnet.g.alchemy.com/nft/v3/'+process.env.HOLDER_NFT_KEY+'/'+method)
-    for(const [k,v] of Object.entries(params))url.searchParams.set(k,v)
-    const response=await fetch(url,{signal:AbortSignal.timeout(15000),redirect:'error'})
-    if(!response.ok)throw Error('NFT HTTP '+response.status)
-    const data=await response.json()
-    for(const item of data.ownedNfts)tokens.add(BigInt(item.tokenId).toString())
-    return data
-   }
-   try{
-    for(const role of await ui.lookup(nft,address,total,blockTag,read))matches.add(role)
-   }catch(e){
-    console.log('AT check lookup retry',e.code||e.name,tokens.size)
-    if(BigInt(tokens.size)!==total)throw e
-    const {Contract}=require('ethers')
-    const mc=new Contract('0xcA11bde05977b3631167028862bE2a173976CA11',['function aggregate3(tuple(address target,bool allowFailure,bytes callData)[] calls) view returns (tuple(bool success,bytes returnData)[])'],nft.runner)
-    const ids=[...tokens]
-    for(let j=0;j<ids.length;j+=80){
-     const calls=ids.slice(j,j+80).map(t=>[nft.target,false,nft.interface.encodeFunctionData('ownerOf',[t])])
-     const values=await mc.aggregate3(calls,{blockTag})
-     if(values.length!==calls.length||values.some(x=>!x.success||nft.interface.decodeFunctionResult('ownerOf',x.returnData)[0].toLowerCase()!==address.toLowerCase()))throw Error('Owner mismatch')
-    }
-    for(const id of tokens)for(const r of cached.results[id])matches.add(r)
-   }
-   for(const token of tokens)for(const r of cached.results[token])counts[ui.all.indexOf(r)]++
-  }
-  const expected=[tier(sum),...matches].filter(Boolean)
-  console.log('AT check result',JSON.stringify({sum:String(sum),tier:name(tier(sum)),counts,traits:ui.all.map(name),cacheAgrees:ui.all.every((r,i)=>matches.has(r)===(counts[i]>0)),missing:expected.filter(r=>!actual.includes(r)).map(name),extra:actual.filter(r=>!expected.includes(r)).map(name),unmanageable:managed.filter(r=>!defs.get(r)?.editable).map(name)}))
- }
-}
-
 function install(client, pool, guildId, contract) {
   if (!enabled) return;
   const rpc = new JsonRpcProvider(process.env.HOLDER_RPC_URL, 1);
@@ -332,7 +271,14 @@ function install(client, pool, guildId, contract) {
       await query(auth.schema);
       if (process.env.VERIFY_ORIGIN) service = auth.start(query, sync);
       ready = true;
-      ui.inspect(nft).then(()=>compareSignedRoles(client,guildId,nft,query)).catch(e=>console.warn("AT check failure",e.code||e.name));
+      ;(async()=>{
+       const api=client.rest
+       const member=await api.get('/guilds/'+guildId+'/members/'+client.user.id)
+       const list=await api.get('/guilds/'+guildId+'/roles')
+       const relevant=list.filter(r=>member.roles.includes(r.id)||roles.includes(r.id)||ui.all.includes(r.id)||/always.?tired|awt|mee6|sleepy.?bot/i.test(r.name))
+       for(const r of relevant)console.log('AT position',r.position,r.name,'bot has',member.roles.includes(r.id),'managed',r.managed,'own integration',r.tags?.bot_id===client.user.id,'target',[...roles,...ui.all].includes(r.id))
+      })().catch(e=>console.warn("AT position error",e.code))
+      ui.inspect(nft).catch(() => {});
       ui.publish(client, guildId, live, query, roles).catch((e) =>
         console.warn("Holder panel failed", e.code || e.name),
       );
