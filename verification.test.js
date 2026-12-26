@@ -90,3 +90,11 @@ test("private receipt is account-bound, single-use and only names managed roles"
  const expired=store.issue({user:{id:'me'},editReply:()=>{throw Error()}})
  assert.equal(await store.deliver(expired,'me',msg),'unavailable')
 })
+test('staff attribution refuses wrong account, expired instruction and conflicts before role sync',async()=>{
+ const {applyAttribution}=require('./verification')
+ const input={server:'guild',id:'123456789123456789',address:'0x'+'1'.repeat(40),username:'member',expires:Date.now()+60000}
+ const run=(name,opts={})=>applyAttribution(JSON.stringify({...input,...opts}),'guild',async id=>({id,user:{username:name}}),async()=>[],()=>assert.fail('unexpected role sync'))
+ assert.match(await run('other'),/mismatch/)
+ assert.match(await run('member',{expires:1}),/expired/)
+ assert.match(await run('member'),/conflict/)
+})
