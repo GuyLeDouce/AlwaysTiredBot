@@ -135,6 +135,29 @@ function receiptStore(){
     }
   };
 }
+// This is an operator-only attribution, never evidence of signing authority.
+async function applyAttribution(raw, guildId, fetchMember, query, sync) {
+  const {server,id,username,address,expires}=JSON.parse(raw);
+  if(server!==guildId || !/^\d{17,20}$/.test(id) || typeof id!=="string" ||
+     !Number.isFinite(expires) || Date.now()>expires || !parseAddress(address))return "invalid or expired";
+  const member=await fetchMember(id);
+  if(member.id!==id || member.user.bot || member.user.username!==username)return "account mismatch";
+  const wallet=address.toLowerCase();
+  const rows=await query(
+    `WITH added AS (
+      INSERT INTO at_staff_wallets(address,discord_id)
+      SELECT $2::text,$1::text WHERE NOT EXISTS (SELECT 1 FROM at_signed_wallets WHERE address=$2)
+      ON CONFLICT(address) DO NOTHING RETURNING discord_id
+    ) INSERT INTO at_signed_users SELECT discord_id FROM added
+      ON CONFLICT(discord_id) DO UPDATE SET discord_id=excluded.discord_id RETURNING discord_id`,[id,wallet]);
+  const linked=await query("SELECT address,staff FROM at_holder_wallets WHERE discord_id=$1 ORDER BY verified_at DESC, address ASC",[id]);
+  const entry=linked.find(x=>x.address===wallet);
+  if(!entry)return "conflict or previously disconnected";
+  const capture={};
+  await sync(id,null,false,capture);
+  const status=entry.staff?(rows.length?"approved":"existing approval"):"already signed";
+  return JSON.stringify({status,profileWallets:linked.length,roles:capture.summary||"pending"});
+}
 function install(client, pool, guildId, contract) {
   if (!enabled) return;
   const rpc = new JsonRpcProvider(process.env.HOLDER_RPC_URL, 1);
@@ -171,7 +194,7 @@ function install(client, pool, guildId, contract) {
       const { rows } = lookupAddress
         ? { rows: [{ address: lookupAddress }] }
         : await db.query(
-            "SELECT address FROM at_signed_wallets WHERE discord_id=$1",
+            "SELECT address FROM at_holder_wallets WHERE discord_id=$1",
             [id],
           );
       const blockTag = rows.length ? await rpc.getBlockNumber() : 0;
@@ -325,14 +348,14 @@ function install(client, pool, guildId, contract) {
       }
       if (action === "manage") {
         const wallets = await query(
-          "SELECT address FROM at_signed_wallets WHERE discord_id=$1 ORDER BY address",
+          "SELECT address,staff FROM at_holder_wallets WHERE discord_id=$1 ORDER BY address",
           [id],
         );
         return await i.editReply({
           content: wallets.length
             ? wallets
                 .slice(0, 35)
-                .map((x) => x.address)
+                .map((x) => x.address+(x.staff?" • Staff approved":""))
                 .join("\n") +
               "\nDisconnect below or use /holders remove:ADDRESS."
             : "No verified wallets. Choose Verify Wallet.",
@@ -362,7 +385,9 @@ function install(client, pool, guildId, contract) {
         : i.options?.getString("remove");
       if (remove) {
         const deleted = await query(
-          "DELETE FROM at_signed_wallets WHERE discord_id=$1 AND address=$2 RETURNING address",
+          `WITH removed AS (DELETE FROM at_signed_wallets WHERE discord_id=$1 AND address=$2 RETURNING address),
+          revoked AS (UPDATE at_staff_wallets SET revoked_at=now() WHERE discord_id=$1 AND address=$2 AND revoked_at IS NULL RETURNING address)
+          SELECT address FROM removed UNION SELECT address FROM revoked`,
           [id, remove.trim().toLowerCase()],
         );
         if (!deleted.length)
@@ -412,6 +437,14 @@ function install(client, pool, guildId, contract) {
           setTimeout(sweep, 3600000).unref();
         }
       }
+      if(live && process.env.AT_HOLDER_ATTRIBUTION){
+        try {
+          const guild=await client.guilds.fetch(guildId);
+          const result=await applyAttribution(process.env.AT_HOLDER_ATTRIBUTION,guildId,
+            id=>guild.members.fetch({user:id,force:true}),query,sync);
+          console.log("Staff attribution",result);
+        } catch(e){console.warn("Staff attribution failed",e.code||e.name)}
+      }
       if (live) sweep();
     } catch {
       console.error("Holder verification database setup failed");
@@ -419,6 +452,7 @@ function install(client, pool, guildId, contract) {
   });
 }
 module.exports = {
+  applyAttribution,
   roleReceipt, receiptStore,
   commands,
   install,
