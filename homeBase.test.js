@@ -36,10 +36,11 @@ test('Home Base public sign-in, no linking or writes',async t=>{
  assert.equal((await post('wallet',{key:fresh.key})).status,410)
  assert.equal(calls,2)
 })
-test('private Discord OAuth and wallet proofs work in either order',async()=>{
+test('Community Discord OAuth and wallet proofs work in either order',async()=>{
  const id='826581856400179210', a=Wallet.createRandom()
+ const second="123456789012345678"
  let user=id,links=0,time=Date.now(),challenge
- const route=homeBase(async()=>[],'demo',()=>time,{id,
+ const route=homeBase(async()=>[],'demo',()=>time,{member:async who=>[id,second].includes(who),
   async request(url,opts){
    if(url.endsWith('/token')){
     assert.equal(require('node:crypto').createHash('sha256').update(opts.body.get('code_verifier')).digest('base64url'),challenge)
@@ -48,7 +49,7 @@ test('private Discord OAuth and wallet proofs work in either order',async()=>{
    assert.equal(opts.headers.Authorization,'Bearer test')
    return {ok:true,json:async()=>({id:user})}
   },
-  async link(who,address,key){assert.equal(key,links===0?'a'.repeat(48):null);assert.equal(who,id);assert.equal(address,a.address.toLowerCase());links++;return 'synced'}
+  async link(who,address,key){assert.equal(key,links===0?'a'.repeat(48):null);assert.equal(who,links===0?id:second);assert.equal(address,a.address.toLowerCase());links++;return 'synced'}
  })
  function post(path,data={},origin=path==='wallet'?wallet:site){
   return route({url:'/base/'+path,headers:{origin,'content-type':'text/plain'},method:'POST',async *[Symbol.asyncIterator](){yield JSON.stringify(data)}},{setHeader(){}},(status,x)=>({status,...x}))
@@ -65,26 +66,27 @@ test('private Discord OAuth and wallet proofs work in either order',async()=>{
   assert.equal(await cb('invalid'),'expired')
   const key=await cb(params.get('state'))
   assert.equal(await cb(params.get('state')),'expired')
-  if(user!==id){assert.equal(key,'restricted');return}
+  if(![id,second].includes(user)){assert.equal(key,'restricted');return}
   assert.equal((await post('discord',{key,proof:'wrong'})).status,403)
   const d=await post('discord',{key,proof:secret})
-  assert.equal(d.id,id)
+  assert.equal(d.id,user)
   assert.equal((await post('discord',{key,proof:secret})).status,403)
   return d.discord
  }
  async function sign(){
-  const {key,secret}=await post('start',{testing:true}),address=a.address
+  const {key,secret}=await post('start',{linkable:true}),address=a.address
   const {message}=await post('wallet',{key,address})
   const {url}=await post('wallet',{key,address,signature:await a.signMessage(message)})
   return (await post('return',{key:url.split('/').pop(),proof:secret})).walletProof
  }
- user='other';await oauth();user=id
+ user='888888888888888888';await oauth();user=id
  for(const first of [true,false]){
+  user=first?id:second
   let discord,proof
   if(first)discord=await oauth()
   proof=await sign()
   if(!first)discord=await oauth()
-  const pair={discord,proof,receiptKey:first?'a'.repeat(48):undefined,address:a.address.toLowerCase()}
+  const pair={id:"999999999999999999",discord,proof,receiptKey:first?'a'.repeat(48):undefined,address:a.address.toLowerCase()}
   assert.equal((await post('link',{...pair,address:'wrong'})).status,403)
   assert.equal((await post('link',pair,'https://www.alwaystirednfts.com')).status,403)
   assert.equal((await post('link',pair)).result,'synced')
