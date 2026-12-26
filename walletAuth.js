@@ -79,6 +79,7 @@ function previewAllowed(id, now = Date.now()) {
 function start(query, sync) {
   const active = enabled();
   const preview = !active && previewAllowed(process.env.HOLDER_TEST_USER);
+  const pilot = preview && process.env.HOLDER_TEST_SIGN === "true";
   if (!active && !preview) {
     const server = http.createServer((req, res) => {
       res.writeHead(req.method === "GET" && req.url === "/" ? 200 : 403, {
@@ -130,7 +131,8 @@ function start(query, sync) {
           "Always Tired wallet verification is paused. Do not connect or sign. Close any outstanding wallet requests.",
         );
       }
-      if (req.method === "GET" && req.url === "/preview") req.url = "/";
+      if (req.method === "GET" && req.url === (pilot ? "/pilot" : "/preview"))
+        req.url = "/";
     }
     if (req.method === "GET" && assets.has(req.url)) {
       const [type, file] = assets.get(req.url);
@@ -155,20 +157,42 @@ function start(query, sync) {
           return send(413, { error: "Request too large." });
       }
       const { key, address, sig } = JSON.parse(body);
-      if (preview && (key === "check" || sig !== undefined))
+      if (preview && (key === "check" || (!pilot && sig !== undefined)))
         return send(403, { error: "Verification paused." });
       if (key === "check" && !address && !sig) return send(200, { projectId });
       const { id, expires } = auth.get(key);
       if (preview && !previewAllowed(id))
         return send(403, { error: "Verification paused." });
-      if (!address) return send(200, { id, expires, projectId, preview });
-      if (preview)
+      if (!address)
+        return send(200, {
+          id,
+          expires,
+          projectId,
+          preview: preview && !pilot,
+        });
+      if (preview && !pilot)
         return send(200, {
           message: auth.message(key, address),
           preview: true,
         });
       if (!sig) return send(200, { message: auth.message(key, address) });
       auth.consume(key, address, sig);
+      if (pilot) {
+        const linked = await query(
+          "SELECT 1 FROM at_signed_wallets WHERE discord_id=$1 AND address=$2",
+          [id, getAddress(address).toLowerCase()],
+        );
+        if (!linked.length || !previewAllowed(id))
+          return send(403, { error: "Use your previously verified wallet." });
+        try {
+          await sync(id, null, true);
+          return send(200, { ok: true });
+        } catch {
+          return send(503, {
+            error: "Role check incomplete. Return to Discord.",
+          });
+        }
+      }
       try {
         if (!(await save(query, id, address)))
           return send(409, {
@@ -191,14 +215,18 @@ function start(query, sync) {
   server.listen(Number(process.env.PORT || 3000));
   if (preview) {
     console.log(
-      "Private prompt test only. Proof processing disabled.",
+      pilot
+        ? "Private signed role test only."
+        : "Private prompt test only. Proof processing disabled.",
       process.env.HOLDER_TEST_UNTIL,
     );
     return {
       server,
-      preview,
+      preview: !pilot,
       issue: (id) =>
-        previewAllowed(id) ? auth.issue(id).replace("/#", "/preview#") : null,
+        previewAllowed(id)
+          ? auth.issue(id).replace("/#", pilot ? "/pilot#" : "/preview#")
+          : null,
     };
   }
   console.log(
