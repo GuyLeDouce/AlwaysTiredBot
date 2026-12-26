@@ -145,19 +145,19 @@ function panel(live) {
   return {
     embeds: [
       {
-        title: "☾  Always Tired  •  Holder verification",
+        title: "☾  Always Tired  •  Holder roles",
         color: 0xb9a6ff,
         description:
           (live
             ? ""
             : "**Preview • MEE6 still handles roles.**\nTesting here won’t change your roles.\n\n") +
-          "**Verify Wallet**\nSign a free message for each wallet you own. Check your Discord ID before signing.\n\n**Refresh Roles**\nCheck your combined NFT count, holder tier and trait roles.\n\n**Manage Wallets**\nView or disconnect your wallets privately.\n\nNever share your seed phrase or approve a transaction.",
+          "**Add Wallet**\nPaste your public Ethereum address and hit Submit. Repeat for each wallet you own.\n\n**Refresh Roles**\nCheck your combined NFT count, holder tier and trait roles.\n\n**Manage Wallets**\nView or disconnect your wallets privately.\n\nOnly enter a public address. Never share a private key or recovery phrase.",
       },
     ],
     components: [
       {
         type: 1,
-        components: ["Verify Wallet", "Refresh Roles", "Manage Wallets"].map(
+        components: ["Add Wallet", "Refresh Roles", "Manage Wallets"].map(
           (label, i) => ({
             type: 2,
             label,
