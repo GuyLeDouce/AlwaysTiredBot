@@ -72,7 +72,7 @@ function homeBase(query, projectId, now = Date.now, accounts = {}) {
         const result={discord:put({stage:"discord",source,id:r.id},900000),id:r.id};
         if(r.siteLogin){
           // Only a redeemed OAuth session may read its own verified wallet list.
-          const rows=await query("SELECT address FROM at_signed_wallets WHERE discord_id=$1 ORDER BY verified_at DESC, address ASC",[r.id]);
+          const rows=await query("SELECT address FROM at_holder_wallets WHERE discord_id=$1 ORDER BY verified_at DESC, address ASC",[r.id]);
           result.wallets=rows.map(row=>row.address.toLowerCase());
         }
         return send(200,result);
