@@ -109,6 +109,9 @@ function receiptStore(){
       setTimeout(()=>entries.delete(key),14*60000).unref();
       return key;
     },
+    belongsTo(key,id){
+      return entries.get(key)?.user.id===id;
+    },
     async deliver(key,id,content){
       const i=entries.get(key);
       if(!i || i.user.id!==id || !content)return "unavailable";
@@ -150,6 +153,16 @@ function install(client, pool, guildId, contract) {
   let ready = false,
     service;
   const receipts=receiptStore();
+  receipts.member=async id=>{
+    const guild=await client.guilds.fetch(guildId);
+    try{
+      const member=await guild.members.fetch({user:id,force:true});
+      return member.id===id && !member.user.bot;
+    }catch(error){
+      if(error.code===10007)return false;
+      throw error;
+    }
+  };
   async function sync(id, lookupAddress = null, pilot = false, capture = null) {
     const db = await pool.connect();
     try {
@@ -278,9 +291,9 @@ function install(client, pool, guildId, contract) {
           "Verification is starting. Try again shortly.",
         );
       if (action === "verify") {
-        if (service?.websitePilot && id===service.websitePilot) return await i.editReply({
-          content: "Private Home Base test • Sign in with Discord and your wallet in either order. Confirm both accounts within 14 minutes. Your private role receipt will appear here. Cancel any wallet warning.",
-          components: [{type:1,components:[{type:2,style:5,label:"Open Home Base",url:"https://alwaystirednfts.com/#pilot/"+receipts.issue(i)}]}]
+        if (service?.websiteEnabled) return await i.editReply({
+          content: "Sign in with Discord and your wallet in either order. Check both accounts and choose **Link wallet & refresh roles** within 14 minutes. Your receipt will appear here, even if your roles stay the same. Don’t share this link. Cancel any wallet warning.",
+          components: [{type:1,components:[{type:2,style:5,label:"Open Home Base",url:"https://alwaystirednfts.com/#verify/"+receipts.issue(i)}]}]
         });
         const url = service?.issue?.(id);
         if (!url)
@@ -361,7 +374,7 @@ function install(client, pool, guildId, contract) {
         "SELECT 1 FROM at_signed_users WHERE discord_id=$1",
         [id],
       );
-      if(users.length && action==="holders" && live && id===service?.websitePilot){
+      if(users.length && action==="holders" && live && service?.websiteEnabled){
         const capture={};
         const report=await sync(id,null,false,capture);
         return await i.editReply(capture.content?receiptEmbed(capture.content):report);
