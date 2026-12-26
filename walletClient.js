@@ -50,6 +50,12 @@ async function connect(useRemote) {
     address = accounts[0];
     if (!address) throw Error();
     wc.hidden = local.hidden = true;
+    if (key === "check") {
+      status.textContent =
+        "Connection successful. No Discord account was linked.";
+      if (remote?.session) await remote.disconnect();
+      return;
+    }
     sign.hidden = false;
     status.textContent =
       "Connected · " +
@@ -97,6 +103,21 @@ sign.onclick = async () => {
 wc.onclick = () => connect(true);
 local.onclick = () => connect(false);
 async function init() {
+  if (key === "check") {
+    document.querySelector("h1").textContent = "WalletConnect test";
+    document.querySelector("main p").textContent =
+      "Check wallet compatibility without signing or linking a Discord account.";
+    try {
+      config = await post();
+      wc.hidden = !config.projectId;
+      status.textContent = wc.hidden
+        ? "WalletConnect unavailable."
+        : "This test disconnects after pairing.";
+    } catch {
+      status.textContent = "Test unavailable.";
+    }
+    return;
+  }
   if (!/^[a-f0-9]{48}$/.test(key)) {
     status.textContent =
       "Start in Discord with Verify Wallet to get a private link.";

@@ -105,6 +105,7 @@ function start(query, sync) {
           return send(413, { error: "Request too large." });
       }
       const { key, address, sig } = JSON.parse(body);
+      if (key === "check" && !address && !sig) return send(200, { projectId });
       const { id, expires } = auth.get(key);
       if (!address) return send(200, { id, expires, projectId });
       if (!sig) return send(200, { message: auth.message(key, address) });

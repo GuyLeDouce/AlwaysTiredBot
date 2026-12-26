@@ -19,5 +19,15 @@
   },
   "engines": {
     "node": ">=22.12.0"
+  },
+  "overrides": {
+    "es-toolkit": "1.53.1",
+    "semver@>=7.0.0 <7.8.6": "7.8.6",
+    "@reown/appkit-wallet": {
+      "zod": "4.6.7"
+    },
+    "ethers": {
+      "ws": "8.23.4"
+    }
   }
 }
