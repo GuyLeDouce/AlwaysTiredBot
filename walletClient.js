@@ -1,3 +1,4 @@
+if (location.pathname === "/home-base") { homeLogin(); } else {
 const previewPath = location.pathname === "/preview";
 const key = location.hash.slice(1);
 history.replaceState(null, "", "/");
@@ -189,3 +190,48 @@ async function init() {
   }
 }
 init();
+}
+async function homeLogin(){
+ const key=location.hash.slice(1);
+ history.replaceState(null,"","/home-base");
+ const msg=document.querySelector("#msg"),pair=document.querySelector("#pair"),login=document.querySelector("#login");
+ async function request(data={}){
+   const res=await fetch("/base/wallet",{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({key,...data})});
+   if(!res.ok)throw Error();
+   return res.json();
+ }
+ let cfg,p,address;
+ const fail=()=>{msg.textContent="Session expired or unavailable. Return to Home Base to start again."};
+ try{cfg=await request()}catch{return fail()}
+ const wc=cfg.mode==="wc";
+ pair.textContent=wc?"Connect with WalletConnect":"Use browser wallet";
+ pair.hidden=false;msg.textContent="This session lasts five minutes.";
+ pair.onclick=async()=>{
+   pair.disabled=true;
+   try{
+     if(wc){
+       const {EthereumProvider}=await import("@walletconnect/ethereum-provider");
+       p??=await EthereumProvider.init({projectId:cfg.projectId,chains:[1],showQrModal:true,methods:["personal_sign"],optionalMethods:["personal_sign"],events:["accountsChanged","chainChanged"],metadata:{name:"Always Tired",description:"Home Base sign-in",url:location.origin,icons:[location.origin+"/icon.svg"]}});
+       if(!p.session)await p.connect();
+     }else p=window.ethereum;
+     const [a]=await p.request({method:wc?"eth_accounts":"eth_requestAccounts"});
+     if(!/^0x[0-9a-f]{40}$/i.test(a))throw Error();
+     address=a;
+     pair.hidden=true;login.hidden=false;
+     msg.textContent="Confirm this account before signing: "+a;
+   }catch{msg.textContent="Wallet unavailable or connection cancelled. Retry or return to Home Base.";pair.disabled=false}
+ };
+ login.onclick=async()=>{
+   login.disabled=true;
+   try{
+     const chain=wc?p.chainId:await p.request({method:"eth_chainId"});
+     if(Number(chain)!==1){msg.textContent="Switch to Ethereum mainnet and try again.";login.disabled=false;return}
+     const {message}=await request({address});
+     const hex="0x"+Array.from(new TextEncoder().encode(message),b=>b.toString(16).padStart(2,"0")).join("");
+     const signature=await p.request({method:"personal_sign",params:[hex,address]});
+     const {url}=await request({address,signature});
+     if(wc&&p.session)await Promise.race([p.disconnect().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,1500))]);
+     location.replace(url);
+   }catch{msg.textContent="Sign-in cancelled or incomplete. Return to Home Base and retry. Never override a warning."}
+ };
+}
