@@ -154,7 +154,7 @@ function panel(live) {
             : "**Preview • MEE6 still handles roles.**\nTesting here won’t change your roles.\n\n") +
           (paused
             ? "**Wallet verification paused**\nCancel any outstanding signing requests. Never bypass a wallet warning."
-            : "**Verify Wallet**\nSign a free message for each wallet you own. Your private link expires in five minutes.") +
+            : "**Verify Wallet**\nPublic beta • Only use verify.alwaystirednfts.com. Check your Discord ID before signing the free login message. Your private link expires in five minutes.\n\n**Cancel if you see any warning, transaction or token approval.** Report issues with a cropped screenshot. Hide private links, QR codes and wallet details.") +
           "\n\n**Refresh Roles**\nCheck your combined NFT count, holder tier and trait roles.\n\n**Manage Wallets**\nView or disconnect your wallets privately.\n\n**Wallet Lookup**\nPaste a public address to check NFTs without linking it or earning roles.",
       },
     ],
