@@ -4,18 +4,47 @@ const site = "https://alwaystirednfts.com";
 const host = "verify.alwaystirednfts.com";
 const token = () => randomBytes(32).toString("hex");
 
-// A separate, short-lived read-only sign-in. No Discord writes, role sync or account creation.
-function homeBase(query, projectId, now = Date.now) {
+// Ordinary wallet sessions stay read-only. Only the private pilot issues linking proofs.
+function homeBase(query, projectId, now = Date.now, pilot = {}) {
   const states = new Map();
   function put(value, ms) {
     const id = token();
     states.set(id, { ...value, expires: now() + ms });
     return id;
   }
-  return async (req, res, send) => {
+  const client_id="1331728588394856498";
+  const redirect_uri="https://"+host+"/discord/callback";
+  async function callback(req,res) {
+    const params=new URL(req.url,redirect_uri).searchParams;
+    const key=params.get("state"), r=states.get(key);
+    function done(path) {
+      res.writeHead(303,{Location:(r?.source||site)+"/#discord/"+path});
+      res.end();
+    }
+    if (!r || r.stage!=="oauth" || r.expires<=now()) return done("expired");
+    states.delete(key);
+    if (!params.get("code")) return done("cancelled");
+    try {
+      const request=pilot.request || fetch;
+      const tokenResponse=await request("https://discord.com/api/v10/oauth2/token",{
+        method:"POST",signal:AbortSignal.timeout(8000),
+        body:new URLSearchParams({grant_type:"authorization_code",client_id,redirect_uri,
+          code:params.get("code"),code_verifier:r.verifier})});
+      if(!tokenResponse.ok) throw Error();
+      const {access_token}=await tokenResponse.json();
+      if(!access_token) throw Error();
+      const me=await request("https://discord.com/api/v10/users/@me",{
+        headers:{Authorization:"Bearer "+access_token},signal:AbortSignal.timeout(8000)});
+      if(!me.ok) throw Error();
+      const {id}=await me.json();
+      if(!pilot.id || id!==pilot.id) return done("restricted");
+      return done(put({stage:"authorized",source:r.source,secret:r.secret},90000));
+    } catch { return done("failed"); }
+  }
+  const handle = async (req, res, send) => {
     const source=req.headers.origin;
     const allowed=[site,"https://www.alwaystirednfts.com"];
-    const fromSite = ["/base/start","/base/return"].includes(req.url);
+    const fromSite = ["/base/start","/base/return","/base/oauth","/base/discord","/base/link"].includes(req.url);
     if (req.method !== "POST" || (fromSite ? !allowed.includes(source) : source!=="https://"+host) ||
         req.headers["content-type"] !== "text/plain") return send(403, {});
     if (fromSite) res.setHeader("Access-Control-Allow-Origin",source);
@@ -26,25 +55,53 @@ function homeBase(query, projectId, now = Date.now) {
         raw += chunk;
         if (raw.length > 1200) return send(413,{});
       }
-      const {key, proof, address, signature, mode} = JSON.parse(raw);
+      const {key, proof, address, signature, mode, testing, discord} = JSON.parse(raw);
+      if (req.url === "/base/oauth") {
+        if(!pilot.id || states.size>=256) return send(503,{});
+        const verifier=token(), secret=token();
+        const state=put({verifier,secret,source,stage:"oauth"},300000);
+        const code_challenge=require("node:crypto").createHash("sha256").update(verifier).digest("base64url");
+        const params=new URLSearchParams({response_type:"code",client_id,redirect_uri,scope:"identify",
+          code_challenge,code_challenge_method:"S256",state});
+        return send(200,{secret,url:"https://discord.com/oauth2/authorize?"+params});
+      }
+      if (req.url === "/base/discord") {
+        const r=states.get(key);
+        if(r?.stage!=="authorized" || r.secret!==proof || r.source!==source) return send(403,{});
+        states.delete(key);
+        return send(200,{discord:put({stage:"discord",source},900000),id:pilot.id});
+      }
+      if (req.url === "/base/link") {
+        const d=states.get(discord), w=states.get(proof);
+        if (!pilot.id || d?.stage!=="discord" || w?.stage!=="signed" ||
+            d.source!==source || w.source!==source || w.address!==address) return send(403,{});
+        states.delete(discord);
+        states.delete(proof);
+        try {
+          const result=await pilot.link(pilot.id,address);
+          return send(200,{result});
+        } catch { return send(503,{}); }
+      }
       if (req.url === "/base/start") {
-        if (states.size >= 128 || !projectId) return send(503,{});
+        if (states.size >= 512 || !projectId) return send(503,{});
         const secret = token();
-        return send(200,{key:put({source,secret,stage:"ready",mode:mode==="local"?"local":"wc"},300000),secret});
+        return send(200,{key:put({source,secret,stage:"ready",testing:testing===true && !!pilot.id,mode:mode==="local"?"local":"wc"},300000),secret});
       }
       const r = states.get(key);
       if (!r || r.expires <= now()) return send(410,{});
       if (req.url === "/base/return" && r.stage==="done" && r.source===source && r.secret===proof) {
         states.delete(key);
-        return send(200,{address:r.address,matched:r.matched});
+        const result={address:r.address,matched:r.matched};
+        if(r.testing) result.walletProof=put({stage:"signed",source,address:r.address.toLowerCase()},900000);
+        return send(200,result);
       }
-      if (req.url!=="/base/wallet" || r.stage==="done") return send(403,{});
+      if (req.url!=="/base/wallet" || r.stage!=="ready") return send(403,{});
       if (!address) return send(200,{projectId,mode:r.mode});
       const wallet = getAddress(address);
       if (!signature) {
         r.address=wallet;
         r.message=[host+" wants you to sign in with your Ethereum account:",wallet,"",
-          "Open my Always Tired Home Base and check my existing Discord match. No changes to roles or wallet links.","",
+          r.testing ? "Sign in to Always Tired Home Base. Discord linking and role updates require separate confirmation on the website." : "Open my Always Tired Home Base and check my existing Discord match. No changes to roles or wallet links.","",
           "URI: https://"+host+"/home-base","Version: 1","Chain ID: 1","Nonce: "+token(),
           "Issued At: "+new Date(now()).toISOString(),"Expiration Time: "+new Date(r.expires).toISOString()].join("\n");
         return send(200,{message:r.message});
@@ -52,9 +109,10 @@ function homeBase(query, projectId, now = Date.now) {
       states.delete(key);
       if (!r.message || r.address!==wallet || verifyMessage(r.message,signature)!==wallet) return send(403,{});
       const rows=await query("SELECT 1 FROM at_signed_wallets WHERE address=$1 LIMIT 1",[wallet.toLowerCase()]);
-      const code=put({source:r.source,stage:"done",secret:r.secret,address:wallet,matched:rows.length===1},90000);
+      const code=put({source:r.source,stage:"done",testing:r.testing,secret:r.secret,address:wallet,matched:rows.length===1},90000);
       return send(200,{url:r.source+"/#profile/"+code});
     } catch { return send(400,{}); }
   };
+  return Object.assign(handle,{callback});
 }
 module.exports={homeBase};
