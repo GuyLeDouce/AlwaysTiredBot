@@ -999,7 +999,9 @@ async function createSleepyGrid(tokenIds) {
 
 const GUILD_ID = '943847323690217482';
 
+const verification = require('./verification');
 const commandsBuilders = [
+  ...verification.commands,
   new SlashCommandBuilder()
     .setName('linkwallet')
     .setDescription('Link your Ethereum wallet for Always Tired.')
@@ -1940,4 +1942,5 @@ client.on('messageCreate', async (message) => {
 
 // ---- Login ----
 
+verification.install(client, pool, GUILD_ID, SLEEPY_CONTRACT);
 client.login(DISCORD_TOKEN);
