@@ -103,7 +103,17 @@ function start(query, sync) {
   const project = process.env.WALLETCONNECT_PROJECT_ID || "";
   const projectId = /^[0-9a-f]{32}$/i.test(project) ? project : "";
   const auth = sessions(origin);
-  const base = active ? require("./homeBase").homeBase(query,projectId) : null;
+  const base = active ? require("./homeBase").homeBase(query,projectId,Date.now,{
+    id:process.env.HOLDER_TEST_USER,
+    async link(id,address) {
+      if(!enabled() || id!==process.env.HOLDER_TEST_USER) throw Error("Disabled");
+      if(!await save(query,id,address)) return "conflict";
+      try {
+        const report=await sync(id);
+        return report.startsWith("Preview") || report.includes("Trait data unavailable") ? "pending" : "synced";
+      } catch { return "pending"; }
+    }
+  }) : null;
   const assets = new Map([
     ["/", ["text/html; charset=utf-8", "verify.html"]],
     ["/wallet.js", ["application/javascript", "wallet.js"]],
@@ -123,6 +133,8 @@ function start(query, sync) {
     }
     if (req.headers.host !== new URL(origin).host)
       return send(403, { error: "Invalid verification domain." });
+    if (base && req.method==="GET" && req.url.split("?")[0]==="/discord/callback")
+      return base.callback(req,res);
     if (base && req.url.startsWith("/base/")) return base(req,res,send);
     if (base && req.url === "/home-base" && req.method==="GET") {
       res.setHeader("X-Robots-Tag","noindex");
@@ -242,6 +254,6 @@ function start(query, sync) {
     "Signed holder verification ready. WalletConnect configured:",
     !!projectId,
   );
-  return { issue: auth.issue, server };
+  return { issue: auth.issue, websitePilot: process.env.HOLDER_TEST_USER, server };
 }
 module.exports = { previewAllowed, enabled, sessions, start, schema, save };
