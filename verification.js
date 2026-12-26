@@ -182,15 +182,17 @@ function install(client, pool, guildId, contract) {
           "Verification is starting. Try again shortly.",
         );
       if (action === "verify") {
-        if (!service?.issue)
+        const url = service?.issue?.(id);
+        if (!url)
           return await i.editReply(
             "Verification is paused. Cancel any wallet requests.",
           );
         return await i.editReply({
-          content:
-            "Open your private link within five minutes. Sign only for Discord ID " +
-            id +
-            ". Never share this link. No transaction or approval is required.",
+          content: service.preview
+            ? "Private MetaMask test. Keep this link private. Cancel at the wallet prompt, even if there is no warning. Do not sign or override an alert."
+            : "Open your private link within five minutes. Sign only for Discord ID " +
+              id +
+              ". Never share this link. No transaction or approval is required.",
           components: [
             {
               type: 1,
@@ -198,8 +200,10 @@ function install(client, pool, guildId, contract) {
                 {
                   type: 2,
                   style: 5,
-                  label: "Verify Wallet",
-                  url: service.issue(id),
+                  label: service.preview
+                    ? "Test MetaMask prompt"
+                    : "Verify Wallet",
+                  url,
                 },
               ],
             },

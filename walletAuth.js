@@ -65,9 +65,21 @@ function enabled() {
     process.env.VERIFY_ORIGIN === "https://verify.alwaystirednfts.com"
   );
 }
+function previewAllowed(id, now = Date.now()) {
+  return (
+    process.env.HOLDER_VERIFY_MODE === "paused" &&
+    process.env.HOLDER_ROLES_LIVE === "false" &&
+    process.env.VERIFY_ORIGIN === "https://verify.alwaystirednfts.com" &&
+    typeof id === "string" &&
+    /^\d{17,20}$/.test(id) &&
+    id === process.env.HOLDER_TEST_USER &&
+    now < Date.parse(process.env.HOLDER_TEST_UNTIL)
+  );
+}
 function start(query, sync) {
   const active = enabled();
-  if (!active) {
+  const preview = !active && previewAllowed(process.env.HOLDER_TEST_USER);
+  if (!active && !preview) {
     const server = http.createServer((req, res) => {
       res.writeHead(req.method === "GET" && req.url === "/" ? 200 : 403, {
         "Content-Type": "text/plain; charset=utf-8",
@@ -109,6 +121,17 @@ function start(query, sync) {
     }
     if (req.headers.host !== new URL(origin).host)
       return send(403, { error: "Invalid verification domain." });
+    if (preview) {
+      if (req.url === "/" || !previewAllowed(process.env.HOLDER_TEST_USER)) {
+        res.writeHead(req.method === "GET" && req.url === "/" ? 200 : 403, {
+          "Content-Type": "text/plain; charset=utf-8",
+        });
+        return res.end(
+          "Always Tired wallet verification is paused. Do not connect or sign. Close any outstanding wallet requests.",
+        );
+      }
+      if (req.method === "GET" && req.url === "/preview") req.url = "/";
+    }
     if (req.method === "GET" && assets.has(req.url)) {
       const [type, file] = assets.get(req.url);
       return fs.readFile(__dirname + "/" + file, (err, buf) => {
@@ -132,9 +155,18 @@ function start(query, sync) {
           return send(413, { error: "Request too large." });
       }
       const { key, address, sig } = JSON.parse(body);
+      if (preview && (key === "check" || sig !== undefined))
+        return send(403, { error: "Verification paused." });
       if (key === "check" && !address && !sig) return send(200, { projectId });
       const { id, expires } = auth.get(key);
-      if (!address) return send(200, { id, expires, projectId });
+      if (preview && !previewAllowed(id))
+        return send(403, { error: "Verification paused." });
+      if (!address) return send(200, { id, expires, projectId, preview });
+      if (preview)
+        return send(200, {
+          message: auth.message(key, address),
+          preview: true,
+        });
       if (!sig) return send(200, { message: auth.message(key, address) });
       auth.consume(key, address, sig);
       try {
@@ -157,10 +189,22 @@ function start(query, sync) {
     }
   });
   server.listen(Number(process.env.PORT || 3000));
+  if (preview) {
+    console.log(
+      "Private prompt test only. Proof processing disabled.",
+      process.env.HOLDER_TEST_UNTIL,
+    );
+    return {
+      server,
+      preview,
+      issue: (id) =>
+        previewAllowed(id) ? auth.issue(id).replace("/#", "/preview#") : null,
+    };
+  }
   console.log(
     "Signed holder verification ready. WalletConnect configured:",
     !!projectId,
   );
   return { issue: auth.issue, server };
 }
-module.exports = { enabled, sessions, start, schema, save };
+module.exports = { previewAllowed, enabled, sessions, start, schema, save };

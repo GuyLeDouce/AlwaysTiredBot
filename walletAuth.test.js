@@ -51,3 +51,67 @@ test("paused verification cannot issue links, serve scripts or receive signature
   assert.equal(panel.components[0].components[0].disabled, true);
   assert.match(panel.embeds[0].description, /verification paused/);
 });
+test("private prompt is time-limited, account-bound and cannot save signatures", async (t) => {
+  const { start, previewAllowed } = require("./walletAuth");
+  const prev = { ...process.env };
+  t.after(() => {
+    process.env = prev;
+  });
+  const id = "123456789012345678",
+    origin = "https://verify.alwaystirednfts.com",
+    end = Date.now() + 300000;
+  Object.assign(process.env, {
+    PORT: "0",
+    VERIFY_ORIGIN: origin,
+    HOLDER_VERIFY_MODE: "paused",
+    HOLDER_ROLES_LIVE: "false",
+    HOLDER_TEST_USER: id,
+    HOLDER_TEST_UNTIL: new Date(end).toISOString(),
+  });
+  assert(!previewAllowed(id, end));
+  const { issue, server } = start(
+    () => assert.fail(),
+    () => assert.fail(),
+  );
+  t.after(() => server.close());
+  assert.equal(issue("987654321098765432"), null);
+  const url = issue(id);
+  assert(url.startsWith(origin + "/preview#"));
+  const key = url.split("#")[1];
+  const post = (data) =>
+    new Promise((resolve, reject) => {
+      const req = require("node:http").request(
+        {
+          host: "127.0.0.1",
+          port: server.address().port,
+          path: "/auth",
+          method: "POST",
+          headers: {
+            Host: new URL(origin).host,
+            origin,
+            "Content-Type": "application/json",
+          },
+        },
+        (res) => {
+          let raw = "";
+          res.on("data", (d) => (raw += d));
+          res.on("end", () =>
+            resolve({ status: res.statusCode, ...JSON.parse(raw) }),
+          );
+        },
+      );
+      req.on("error", reject);
+      req.end(JSON.stringify(data));
+    });
+  assert.equal((await post({ key: "check" })).status, 403);
+  assert.equal((await post({ key: "wrong" })).status, 400);
+  assert.equal((await post({ key })).preview, true);
+  const w = Wallet.createRandom(),
+    address = w.address;
+  const { message } = await post({ key, address });
+  assert(message.includes(id) && message.startsWith(new URL(origin).host));
+  assert.equal(
+    (await post({ key, address, sig: await w.signMessage(message) })).status,
+    403,
+  );
+});
