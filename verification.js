@@ -1,3 +1,4 @@
+const ui = require("./holderPanel");
 const { randomBytes } = require("node:crypto");
 const { createServer } = require("node:http");
 const {
@@ -75,7 +76,14 @@ function challenges(origin) {
   }
   return { issue, message, consume };
 }
-async function applyTier(member, n) {
+async function applyTier(member, n, traits = null) {
+  if (traits)
+    for (const role of ui.all) {
+      if (traits.has(role) && !member.roles.cache.has(role))
+        await member.roles.add(role);
+      else if (!traits.has(role) && member.roles.cache.has(role))
+        await member.roles.remove(role);
+    }
   const next = tier(n);
   if (next && !member.roles.cache.has(next)) await member.roles.add(next);
   for (const role of roles)
@@ -90,7 +98,11 @@ function install(client, pool, guildId, contract) {
   const rpc = new JsonRpcProvider(process.env.HOLDER_RPC_URL, 1);
   const nft = new Contract(
     contract,
-    ["function balanceOf(address) view returns (uint256)"],
+    [
+      "function ownerOf(uint256) view returns(address)",
+      "function totalSupply() view returns(uint256)",
+      "function balanceOf(address) view returns (uint256)",
+    ],
     rpc,
   );
   const live = process.env.HOLDER_ROLES_LIVE === "true";
@@ -106,14 +118,29 @@ function install(client, pool, guildId, contract) {
         "SELECT address FROM at_verified WHERE discord_id=$1",
         [id],
       );
-      const blockTag = await rpc.getBlockNumber();
-      let count = 0n;
-      for (const row of rows)
-        count += await nft.balanceOf(row.address, { blockTag });
+      const blockTag = rows.length ? await rpc.getBlockNumber() : 0;
+      let count = 0n,
+        matches = new Set();
+      for (const row of rows) {
+        const total = await nft.balanceOf(row.address, { blockTag });
+        count += total;
+        if (matches)
+          try {
+            for (const role of await ui.lookup(
+              nft,
+              row.address,
+              total,
+              blockTag,
+            ))
+              matches.add(role);
+          } catch {
+            matches = null;
+          }
+      }
       if (live) {
         const guild = await client.guilds.fetch(guildId);
         const member = await guild.members.fetch({ user: id, force: true });
-        await applyTier(member, count);
+        await applyTier(member, count, matches);
         if (!rows.length)
           await db.query("DELETE FROM at_role_users WHERE discord_id=$1", [id]);
       }
@@ -124,7 +151,10 @@ function install(client, pool, guildId, contract) {
         " Always Tired NFTs • " +
         (tier(count) ? "<@&" + tier(count) + ">" : "No holder tier") +
         "\n" +
-        rows.map((r) => r.address).join("\n")
+        (matches
+          ? "Trait roles • " +
+            ([...matches].map((r) => "<@&" + r + ">").join(" ") || "None")
+          : "Trait data unavailable. Existing trait roles unchanged.")
       );
     } catch (e) {
       await db.query("ROLLBACK");
@@ -134,10 +164,16 @@ function install(client, pool, guildId, contract) {
     }
   }
   client.on("interactionCreate", async (i) => {
+    const action = i.isChatInputCommand()
+      ? i.commandName
+      : i.isButton() && i.customId.startsWith("at:")
+        ? i.customId.slice(3)
+        : null;
     if (
-      !i.isChatInputCommand() ||
-      !["verify", "holders"].includes(i.commandName) ||
-      i.guildId !== guildId
+      i.guildId !== guildId ||
+      !action ||
+      (!["verify", "holders", "manage"].includes(action) &&
+        !action.startsWith("remove:"))
     )
       return;
     try {
@@ -147,7 +183,35 @@ function install(client, pool, guildId, contract) {
         return await i.editReply(
           "Verification is starting. Try again shortly.",
         );
-      if (i.commandName === "verify")
+      if (action === "manage") {
+        const wallets = await query(
+          "SELECT address FROM at_verified WHERE discord_id=$1 ORDER BY address",
+          [id],
+        );
+        return await i.editReply({
+          content: wallets.length
+            ? wallets
+                .slice(0, 35)
+                .map((x) => x.address)
+                .join("\n") +
+              "\nDisconnect below or use /holders remove:ADDRESS."
+            : "No verified wallets. Choose Verify Wallet.",
+          components: wallets
+            .slice(0, 5)
+            .map(({ address }) => ({
+              type: 1,
+              components: [
+                {
+                  type: 2,
+                  style: 4,
+                  custom_id: "at:remove:" + address,
+                  label: "Disconnect " + address,
+                },
+              ],
+            })),
+        });
+      }
+      if (action === "verify")
         return await i.editReply(
           "Open in your wallet browser within 5 minutes. Keep this link private. Only sign for Discord ID " +
             id +
@@ -157,7 +221,9 @@ function install(client, pool, guildId, contract) {
             proof.issue(id) +
             ")",
         );
-      const remove = i.options.getString("remove");
+      const remove = action.startsWith("remove:")
+        ? action.slice(7)
+        : i.options?.getString("remove");
       if (remove) {
         const deleted = await query(
           "DELETE FROM at_verified WHERE discord_id=$1 AND address=$2 RETURNING address",
@@ -187,6 +253,10 @@ function install(client, pool, guildId, contract) {
         "CREATE TABLE IF NOT EXISTS at_role_users(discord_id text PRIMARY KEY); CREATE TABLE IF NOT EXISTS at_verified(address text PRIMARY KEY,discord_id text NOT NULL,verified_at timestamptz DEFAULT now()); CREATE INDEX IF NOT EXISTS at_by_user ON at_verified(discord_id)",
       );
       ready = true;
+      ui.inspect(nft).catch(() => {});
+      ui.publish(client, guildId, live, query, roles).catch((e) =>
+        console.warn("Holder panel failed", e.code || e.name),
+      );
       async function sweep() {
         try {
           for (const { discord_id } of await query(
