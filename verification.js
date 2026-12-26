@@ -271,13 +271,6 @@ function install(client, pool, guildId, contract) {
       await query(auth.schema);
       if (process.env.VERIFY_ORIGIN) service = auth.start(query, sync);
       ready = true;
-      ;(async()=>{
-       const api=client.rest
-       const member=await api.get('/guilds/'+guildId+'/members/'+client.user.id)
-       const list=await api.get('/guilds/'+guildId+'/roles')
-       const relevant=list.filter(r=>member.roles.includes(r.id)||roles.includes(r.id)||ui.all.includes(r.id)||/always.?tired|awt|mee6|sleepy.?bot/i.test(r.name))
-       for(const r of relevant)console.log('AT position',r.position,r.name,'bot has',member.roles.includes(r.id),'managed',r.managed,'own integration',r.tags?.bot_id===client.user.id,'target',[...roles,...ui.all].includes(r.id))
-      })().catch(e=>console.warn("AT position error",e.code))
       ui.inspect(nft).catch(() => {});
       ui.publish(client, guildId, live, query, roles).catch((e) =>
         console.warn("Holder panel failed", e.code || e.name),
