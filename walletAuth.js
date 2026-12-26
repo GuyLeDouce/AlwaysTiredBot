@@ -103,6 +103,7 @@ function start(query, sync) {
   const project = process.env.WALLETCONNECT_PROJECT_ID || "";
   const projectId = /^[0-9a-f]{32}$/i.test(project) ? project : "";
   const auth = sessions(origin);
+  const base = active ? require("./homeBase").homeBase(query,projectId) : null;
   const assets = new Map([
     ["/", ["text/html; charset=utf-8", "verify.html"]],
     ["/wallet.js", ["application/javascript", "wallet.js"]],
@@ -122,6 +123,14 @@ function start(query, sync) {
     }
     if (req.headers.host !== new URL(origin).host)
       return send(403, { error: "Invalid verification domain." });
+    if (base && req.url.startsWith("/base/")) return base(req,res,send);
+    if (base && req.url === "/home-base" && req.method==="GET") {
+      res.setHeader("X-Robots-Tag","noindex");
+      return fs.readFile(__dirname+"/homeBase.html",(err,buf)=>{
+        if(err) return send(503,{});
+        res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});res.end(buf);
+      });
+    }
     if (preview) {
       if (req.url === "/" || !previewAllowed(process.env.HOLDER_TEST_USER)) {
         res.writeHead(req.method === "GET" && req.url === "/" ? 200 : 403, {
