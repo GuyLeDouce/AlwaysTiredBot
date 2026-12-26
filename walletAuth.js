@@ -76,7 +76,7 @@ function previewAllowed(id, now = Date.now()) {
     now < Date.parse(process.env.HOLDER_TEST_UNTIL)
   );
 }
-function start(query, sync) {
+function start(query, sync, receipts) {
   const active = enabled();
   const preview = !active && previewAllowed(process.env.HOLDER_TEST_USER);
   const pilot = preview && process.env.HOLDER_TEST_SIGN === "true";
@@ -105,11 +105,16 @@ function start(query, sync) {
   const auth = sessions(origin);
   const base = active ? require("./homeBase").homeBase(query,projectId,Date.now,{
     id:process.env.HOLDER_TEST_USER,
-    async link(id,address) {
+    async link(id,address,receiptKey) {
       if(!enabled() || id!==process.env.HOLDER_TEST_USER) throw Error("Disabled");
       if(!await save(query,id,address)) return "conflict";
       try {
-        const report=await sync(id);
+        const capture={};
+        const report=await sync(id,null,false,capture);
+        if(receiptKey && capture.content){
+          const receipt=await receipts.deliver(receiptKey,id,capture.content);
+          return {result:"synced",receipt};
+        }
         return report.startsWith("Preview") || report.includes("Trait data unavailable") ? "pending" : "synced";
       } catch { return "pending"; }
     }
