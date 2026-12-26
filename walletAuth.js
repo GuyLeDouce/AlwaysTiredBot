@@ -48,12 +48,21 @@ function sessions(origin, clock = Date.now) {
 }
 const schema = `CREATE TABLE IF NOT EXISTS at_signed_users(discord_id text PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS at_signed_wallets(address text PRIMARY KEY,discord_id text NOT NULL,verified_at timestamptz NOT NULL DEFAULT now());
-CREATE INDEX IF NOT EXISTS at_signed_user_idx ON at_signed_wallets(discord_id)`;
+CREATE INDEX IF NOT EXISTS at_signed_user_idx ON at_signed_wallets(discord_id);
+CREATE TABLE IF NOT EXISTS at_staff_wallets(
+ address text PRIMARY KEY,discord_id text NOT NULL,approved_at timestamptz NOT NULL DEFAULT now(),revoked_at timestamptz
+);
+CREATE OR REPLACE VIEW at_holder_wallets AS
+ SELECT address,discord_id,verified_at,false AS staff FROM at_signed_wallets
+ UNION ALL SELECT address,discord_id,approved_at,true FROM at_staff_wallets a
+ WHERE revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM at_signed_wallets s WHERE s.address=a.address)`;
 async function save(query, id, address) {
   const rows = await query(
     `WITH linked AS (
  INSERT INTO at_signed_wallets(address,discord_id) VALUES ($2,$1)
  ON CONFLICT(address) DO UPDATE SET verified_at=now() WHERE at_signed_wallets.discord_id=excluded.discord_id RETURNING discord_id
+ ), retired AS (
+ UPDATE at_staff_wallets SET revoked_at=now() WHERE address=$2 AND revoked_at IS NULL AND EXISTS(SELECT 1 FROM linked)
  ) INSERT INTO at_signed_users SELECT discord_id FROM linked ON CONFLICT(discord_id) DO UPDATE SET discord_id=excluded.discord_id RETURNING discord_id`,
     [id, getAddress(address).toLowerCase()],
   );
