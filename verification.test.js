@@ -62,3 +62,20 @@ test("191 earns seven tiers, preserves traits and supports upgrades and sales", 
     if (n === 191) assert.equal(writes, 6);
   }
 });
+test("private receipt is account-bound, single-use and only names managed roles",async()=>{
+ const {roleReceipt,receiptStore}=require('./verification')
+ const a='1013395565280755762',b='1015765847157002402',c='1018447056257417218'
+ const same=new Set([a,c,'staff'])
+ assert.match(roleReceipt(1,same,same),/Roles unchanged/)
+ const msg=roleReceipt(3,same,new Set([a,b]))
+ assert.ok(msg.includes('Added** <@&'+b+'>')&&msg.includes('Removed** <@&'+c+'>')&&msg.includes('Unchanged** <@&'+a+'>'))
+ assert.ok(!msg.includes('staff'))
+ const store=receiptStore(), edits=[]
+ const key=store.issue({user:{id:'me'},editReply:r=>edits.push(r)})
+ assert.equal(await store.deliver(key,'other',msg),'unavailable')
+ assert.equal(await store.deliver(key,'me',msg),'delivered')
+ assert.equal(await store.deliver(key,'me',msg),'unavailable')
+ assert.deepEqual(edits,[{content:msg,components:[],allowedMentions:{parse:[]}}])
+ const expired=store.issue({user:{id:'me'},editReply:()=>{throw Error()}})
+ assert.equal(await store.deliver(expired,'me',msg),'unavailable')
+})
