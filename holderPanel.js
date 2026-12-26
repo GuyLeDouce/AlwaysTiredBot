@@ -54,6 +54,7 @@ async function api(method, params) {
   return res.json();
 }
 const cache = new Map();
+let database;
 async function resolve(nft, item) {
   const token = BigInt(item.tokenId).toString();
   const key = nft.target + ":" + token;
@@ -73,6 +74,7 @@ async function resolve(nft, item) {
   if (!match) throw Error("Unsupported token URI");
   for (const gateway of [
     "https://ipfs.io/ipfs/",
+    "https://always-tired.mypinata.cloud/ipfs/",
     "https://gateway.pinata.cloud/ipfs/",
     "https://dweb.link/ipfs/",
   ]) {
@@ -158,6 +160,7 @@ function panel(live) {
   };
 }
 async function publish(...args) {
+  database = args[3];
   try {
     return await post(...args);
   } catch (e) {
@@ -222,27 +225,47 @@ async function post(client, guildId, live, query, roles) {
 }
 async function inspect(nft) {
   try {
-    console.log("Holder RPC supply", String(await nft.totalSupply()));
-  } catch (e) {
-    console.warn("Holder RPC failed", e.code);
-  }
-  try {
+    const supply = Number(await nft.totalSupply());
     const contract = new (require("ethers").Contract)(
       nft.target,
       ["function tokenURI(uint256) view returns(string)"],
       nft.runner,
     );
-    console.log(
-      "Holder tokenURI",
-      String(await contract.tokenURI(150)).slice(0, 200),
+    const version = "v1:" + nft.target + ":" + (await contract.tokenURI(150));
+    await database(
+      "CREATE TABLE IF NOT EXISTS at_trait_cache(version text PRIMARY KEY, results jsonb NOT NULL)",
     );
-    const missing = [];
-    const counts = {},
-      keys = {},
-      samples = new Set();
-    let valid = 0,
-      num = 0,
-      startToken;
+    const [saved] = await database(
+      "SELECT results FROM at_trait_cache WHERE version=$1",
+      [version],
+    );
+    const results = saved?.results || {};
+    const restore = () => {
+      for (const [token, ids] of Object.entries(results))
+        cache.set(nft.target + ":" + token, new Set(ids));
+    };
+    restore();
+    const report = () =>
+      console.log(
+        "Holder coverage",
+        Object.keys(results).length,
+        "of",
+        supply,
+        "role counts",
+        all
+          .map(
+            (id) =>
+              Object.values(results).filter((ids) => ids.includes(id)).length,
+          )
+          .join(","),
+      );
+    if (Object.keys(results).length === supply) {
+      report();
+      return;
+    }
+    let startToken;
+    const seen = new Set(),
+      missing = [];
     for (let i = 0; i < 85; i++) {
       const data = await api("getNFTsForContract", {
         contractAddress: nft.target,
@@ -250,76 +273,50 @@ async function inspect(nft) {
         limit: 100,
         ...(startToken ? { startToken } : {}),
       });
-      for (const x of data.nfts) {
-        const attrs = x.raw?.metadata?.attributes;
-        if (samples.has(x.tokenId)) throw Error("duplicate token");
-        samples.add(x.tokenId);
-        if (num === 0 || num === 150)
-          console.log(
-            "Holder sample",
-            x.tokenId,
-            JSON.stringify(attrs)?.slice(0, 700),
-          );
-        num++;
-        for (const a of attrs || []) {
-          const k = a.trait_type;
-          keys[k] = (keys[k] || 0) + 1;
-          if (/fire|rainbow|electro|pomade|coffee|bat$|poker/i.test(a.value))
-            counts[k + "." + a.value] = (counts[k + "." + a.value] || 0) + 1;
-        }
-        try {
-          traits(attrs);
-          valid++;
-        } catch {
-          missing.push(x);
-          if (missing.length === 1)
-            console.log(
-              "Holder missing sample",
-              x.tokenId,
-              x.raw?.error?.slice?.(0, 150),
-              JSON.stringify(attrs)?.slice(0, 200),
-            );
-        }
+      for (const item of data.nfts) {
+        const token = BigInt(item.tokenId).toString();
+        if (
+          seen.has(token) ||
+          item.contract.address.toLowerCase() !== nft.target.toLowerCase()
+        )
+          throw Error("Invalid inventory");
+        seen.add(token);
+        if (!results[token])
+          try {
+            results[token] = [...traits(item.raw?.metadata?.attributes)];
+          } catch {
+            missing.push(item);
+          }
       }
-      if (i === 2)
-        console.log(
-          "Holder early audit",
-          JSON.stringify({ keys, counts }).slice(0, 900),
-        );
       startToken = data.pageKey;
       if (!startToken) break;
       await new Promise((r) => setTimeout(r, 350));
     }
-    console.log(
-      "Holder trait audit",
-      num,
-      valid,
-      JSON.stringify(keys).slice(0, 800),
-      JSON.stringify(counts).slice(0, 900),
-    );
-    console.log("Holder missing count", missing.length);
-    if (missing.length)
-      resolve(nft, missing[0])
-        .then(() => console.log("Holder fallback passed"))
-        .catch((e) =>
-          console.warn(
-            "Holder fallback failed",
-            e.code || e.message.slice(0, 32),
-          ),
-        );
-    const wallet = await nft.ownerOf(150);
-    const total = await nft.balanceOf(wallet);
-    if (total <= 100n)
-      console.log(
-        "Holder owner lookup passed",
-        (await lookup(nft, wallet, total, await nft.runner.getBlockNumber()))
-          .size,
+    if (seen.size !== supply) throw Error("Incomplete collection");
+    const save = async () =>
+      database(
+        "INSERT INTO at_trait_cache VALUES ($1,$2) ON CONFLICT(version) DO UPDATE SET results=excluded.results",
+        [version, JSON.stringify(results)],
       );
+    restore();
+    await save();
+    console.log("Holder fallback queue", missing.length);
+    async function worker() {
+      while (missing.length) {
+        const item = missing.shift();
+        try {
+          results[BigInt(item.tokenId).toString()] = [
+            ...(await resolve(nft, item)),
+          ];
+        } catch {}
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+    await Promise.all(Array.from({ length: 4 }, worker));
+    await save();
+    report();
   } catch (e) {
-    console.warn(
-      "Holder metadata unavailable",
-      e.code || e.message.split("https")[0].slice(0, 70),
-    );
+    console.warn("Holder coverage check failed", e.code || e.name);
   }
 }
 module.exports = { publish, all, traits, lookup, panel, inspect };
