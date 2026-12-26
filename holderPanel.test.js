@@ -74,7 +74,7 @@ test("preview panel persists and updates in place", async () => {
     send: async (data) => {
       posts++;
       assert.equal(data.components[0].components.length, 4);
-      assert.match(data.embeds[0].description, /Preview/);
+      assert.match(data.embeds[0].description, /Role updates are paused/);
       return msg;
     },
   };
@@ -114,3 +114,10 @@ test("published keys, optional hands and unrelated Fire attributes", () => {
       [all[id]],
     );
 });
+test("community panel explains confirmation, safety and receipt recovery",()=>{
+ const {execFileSync}=require("node:child_process")
+ const text=execFileSync(process.execPath,['-e','process.stdout.write(require("./holderPanel").panel(true).embeds[0].description)'],{cwd:__dirname,env:{...process.env,HOLDER_VERIFY_MODE:"enabled",VERIFY_ORIGIN:"https://verify.alwaystirednfts.com"}}).toString()
+ for(const word of ['Link wallet & refresh roles','Refresh Roles','Cancel any warning','nothing changed','either order'])assert.ok(text.includes(word))
+ assert.doesNotMatch(text,/beta|pilot|test|preview|\\n/i)
+ assert.ok(text.length<4096)
+})
