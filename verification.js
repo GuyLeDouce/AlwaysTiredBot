@@ -98,7 +98,7 @@ function install(client, pool, guildId, contract) {
   const query = (sql, args) => pool.query(sql, args).then((r) => r.rows);
   let ready = false,
     service;
-  async function sync(id, lookupAddress = null) {
+  async function sync(id, lookupAddress = null,pilot=false) {
     const db = await pool.connect();
     try {
       await db.query("BEGIN");
@@ -127,6 +127,34 @@ function install(client, pool, guildId, contract) {
           } catch {
             matches = null;
           }
+      }
+      if(pilot){
+        if(live||lookupAddress||count!==191n||rows.length!==1||!matches||!ui.all.every(r=>matches.has(r)))throw Error("pilot holdings")
+        const guild=await client.guilds.fetch(guildId)
+        const defs=await guild.roles.fetch()
+        const bot=await guild.members.fetchMe({force:true})
+        const fetchMember=()=>guild.members.fetch({user:id,force:true})
+        const target=await fetchMember()
+        const held=m=>roles.filter(r=>m.roles.cache.has(r))
+        const other=m=>[...m.roles.cache.keys()].filter(r=>!roles.includes(r)).sort().join(',')
+        const before=other(target)
+        const eligible=tier(count)
+        console.log('Pilot preflight',String(count),blockTag,bot.roles.highest.position,held(target).map(r=>defs.get(r).name).join(', '),matches.size)
+        if(target.user.username!=='guyledouce'||!roles.concat(ui.all).every(r=>defs.get(r)?.editable)||!target.roles.cache.has(eligible)||!ui.all.every(r=>target.roles.cache.has(r))||held(target).some(r=>roles.indexOf(r)>roles.indexOf(eligible)))throw Error("pilot guard")
+        const audit=async label=>{
+          const now=await fetchMember()
+          const ok=held(now).length===1&&held(now)[0]===eligible&&before===other(now)
+          console.log('Pilot readback',label,ok,held(now).map(r=>defs.get(r).name).join(', '),'traits',ui.all.filter(r=>now.roles.cache.has(r)).length,'other unchanged',before===other(now))
+          return ok
+        }
+        await applyTier(target,count,matches)
+        if(await audit("immediate")){
+          let writes=0
+          const again=await fetchMember()
+          await applyTier({roles:{cache:again.roles.cache,add:()=>writes++,remove:()=>writes++}},count,matches)
+          console.log("Pilot second pass planned writes",writes)
+        }
+        for(const seconds of [30,90])setTimeout(()=>audit(seconds).catch(e=>console.warn('Pilot read failed',e.code)),seconds*1000).unref()
       }
       if (live && !lookupAddress) {
         const guild = await client.guilds.fetch(guildId);
@@ -271,7 +299,16 @@ function install(client, pool, guildId, contract) {
       await query(auth.schema);
       if (process.env.VERIFY_ORIGIN) service = auth.start(query, sync);
       ready = true;
-      ui.inspect(nft).catch(() => {});
+      ui.inspect(nft).then(async()=>{
+        if(live)return
+        const guild=await client.guilds.fetch(guildId)
+        const users=await query("SELECT DISTINCT discord_id FROM at_signed_wallets")
+        for(const {discord_id} of users){
+          const m=await guild.members.fetch({user:discord_id,force:true}).catch(()=>null)
+          if(m?.user.username==="guyledouce")return sync(discord_id,null,true)
+        }
+        console.warn("Pilot user not found")
+      }).catch(e=>console.warn("Pilot stopped",e.code|| (e.message.startsWith("pilot")?e.message:e.name)))
       ui.publish(client, guildId, live, query, roles).catch((e) =>
         console.warn("Holder panel failed", e.code || e.name),
       );
