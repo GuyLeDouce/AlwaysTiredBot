@@ -37,8 +37,8 @@ function homeBase(query, projectId, now = Date.now, accounts = {}) {
         headers:{Authorization:"Bearer "+access_token},signal:AbortSignal.timeout(8000)});
       if(!me.ok) throw Error();
       const {id}=await me.json();
-      if(typeof id!=="string" || !/^\d{17,20}$/.test(id) || !await accounts.member(id)) return done("restricted");
-      return done(put({stage:"authorized",id,source:r.source,secret:r.secret},90000));
+      if(typeof id!=="string" || !/^\d{17,20}$/.test(id) || (!r.siteLogin && !await accounts.member(id))) return done("restricted");
+      return done(put({stage:"authorized",siteLogin:r.siteLogin,id,source:r.source,secret:r.secret},90000));
     } catch { return done("failed"); }
   }
   const handle = async (req, res, send) => {
@@ -55,11 +55,11 @@ function homeBase(query, projectId, now = Date.now, accounts = {}) {
         raw += chunk;
         if (raw.length > 1200) return send(413,{});
       }
-      const {key, proof, address, signature, mode, testing, linkable, discord, receiptKey} = JSON.parse(raw);
+      const {key, proof, address, signature, mode, testing, linkable, discord, receiptKey, siteLogin} = JSON.parse(raw);
       if (req.url === "/base/oauth") {
         if(!accounts.member || states.size>=256) return send(503,{});
         const verifier=token(), secret=token();
-        const state=put({verifier,secret,source,stage:"oauth"},300000);
+        const state=put({verifier,secret,source,stage:"oauth",siteLogin:siteLogin===true},300000);
         const code_challenge=require("node:crypto").createHash("sha256").update(verifier).digest("base64url");
         const params=new URLSearchParams({response_type:"code",client_id,redirect_uri,scope:"identify",
           code_challenge,code_challenge_method:"S256",state});
@@ -69,7 +69,13 @@ function homeBase(query, projectId, now = Date.now, accounts = {}) {
         const r=states.get(key);
         if(r?.stage!=="authorized" || r.secret!==proof || r.source!==source) return send(403,{});
         states.delete(key);
-        return send(200,{discord:put({stage:"discord",source,id:r.id},900000),id:r.id});
+        const result={discord:put({stage:"discord",source,id:r.id},900000),id:r.id};
+        if(r.siteLogin){
+          // Only a redeemed OAuth session may read its own verified wallet list.
+          const rows=await query("SELECT address FROM at_signed_wallets WHERE discord_id=$1 ORDER BY verified_at DESC, address ASC",[r.id]);
+          result.wallets=rows.map(row=>row.address.toLowerCase());
+        }
+        return send(200,result);
       }
       if (req.url === "/base/link") {
         const d=states.get(discord), w=states.get(proof);
