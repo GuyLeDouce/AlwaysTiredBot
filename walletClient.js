@@ -7,6 +7,16 @@ const status = el("status"),
   local = el("local"),
   sign = el("sign");
 const origin = location.origin;
+const handoff = el("handoff");
+function walletReady() {
+  if (!window.ethereum?.request || !config?.id || address) return;
+  local.hidden = false;
+  if (window.ethereum.isCoinbaseWallet)
+    local.textContent = "Use browser wallet (Coinbase)";
+}
+window.addEventListener("ethereum#initialized", walletReady);
+window.addEventListener("pageshow", walletReady);
+document.addEventListener("visibilitychange", walletReady);
 let config, provider, address, remote;
 async function post(payload = {}) {
   const res = await fetch("/auth", {
@@ -51,6 +61,7 @@ async function connect(useRemote) {
     address = accounts[0];
     if (!address) throw Error();
     wc.hidden = local.hidden = true;
+    if (handoff) handoff.hidden = true;
     if (key === "check") {
       status.textContent =
         "Connection successful. No Discord account was linked.";
@@ -142,7 +153,7 @@ async function init() {
   }
   if (!/^[a-f0-9]{48}$/.test(key)) {
     status.textContent =
-      "Start in Discord with Verify Wallet to get a private link.";
+      "Missing private code. Go back to Discord and tap Verify Wallet. Use Copy private link on the page to switch browsers.";
     return;
   }
   try {
@@ -151,7 +162,24 @@ async function init() {
     document.querySelector("section").hidden = false;
     document.querySelector("strong").textContent = config.id;
     wc.hidden = !config.projectId;
-    local.hidden = !window.ethereum;
+    walletReady();
+    for (const ms of [300, 1000, 3000]) setTimeout(walletReady, ms);
+    if (handoff && !previewPath && location.pathname === "/") {
+      handoff.hidden = false;
+      el("copy").onclick = async () => {
+        const feedback = el("feedback");
+        if (Date.now() >= config.expires) {
+          feedback.textContent = "Expired. Request a new link in Discord.";
+          return;
+        }
+        try {
+          await navigator.clipboard.writeText(origin + "/#" + key);
+          feedback.textContent = "Copied. Paste only in your wallet’s dapp browser. Never share it.";
+        } catch {
+          feedback.textContent = "Copy blocked. Long-press Verify Wallet in your private Discord reply and copy that link.";
+        }
+      };
+    }
     status.textContent =
       wc.hidden && local.hidden
         ? "Open your private Discord link in a wallet browser."

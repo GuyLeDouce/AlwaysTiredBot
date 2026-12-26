@@ -70,6 +70,8 @@
     button:disabled {
       opacity: 0.55;
     }
+    details { margin: 16px 0; }
+    summary { cursor: pointer; color: #ddcaff; }
     #local {
       background: #392e51;
       color: white;
@@ -90,8 +92,14 @@
     <button id="wc" hidden>Connect with WalletConnect</button
     ><button id="local" hidden>Use browser wallet</button
     ><button id="sign" hidden>Sign verification message</button>
+    <details id="handoff" hidden>
+      <summary>Coinbase Wallet or another mobile wallet?</summary>
+      <p>Copy your private link below. Paste it only in your own wallet’s dapp browser, then tap Use browser wallet. The address bar alone is missing your private code.</p>
+      <button id="copy">Copy private link</button>
+      <small id="feedback" role="status">Never share this link. It expires five minutes after Discord issued it.</small>
+    </details>
     <small
-      >Only sign for your own Discord ID. No payment, token approval or recovery
+      >Cancel any wallet warning. Only sign for your own Discord ID. No payment, token approval or recovery
       phrase is required.</small
     >
   </main>
