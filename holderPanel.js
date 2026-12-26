@@ -151,20 +151,23 @@ function panel(live) {
           (live
             ? ""
             : "**Preview • MEE6 still handles roles.**\nTesting here won’t change your roles.\n\n") +
-          "**Add Wallet**\nPaste your public Ethereum address and hit Submit. Repeat for each wallet you own.\n\n**Refresh Roles**\nCheck your combined NFT count, holder tier and trait roles.\n\n**Manage Wallets**\nView or disconnect your wallets privately.\n\nOnly enter a public address. Never share a private key or recovery phrase.",
+          "**Verify Wallet**\nSign a free message for each wallet you own. Your private link expires in five minutes.\n\n**Refresh Roles**\nCheck your combined NFT count, holder tier and trait roles.\n\n**Manage Wallets**\nView or disconnect your wallets privately.\n\n**Wallet Lookup**\nPaste a public address to check NFTs without linking it or earning roles.",
       },
     ],
     components: [
       {
         type: 1,
-        components: ["Add Wallet", "Refresh Roles", "Manage Wallets"].map(
-          (label, i) => ({
-            type: 2,
-            label,
-            style: [3, 1, 2][i],
-            custom_id: ["at:verify", "at:holders", "at:manage"][i],
-          }),
-        ),
+        components: [
+          "Verify Wallet",
+          "Refresh Roles",
+          "Manage Wallets",
+          "Wallet Lookup",
+        ].map((label, i) => ({
+          type: 2,
+          label,
+          style: [3, 1, 2, 2][i],
+          custom_id: ["at:verify", "at:holders", "at:manage", "at:lookup"][i],
+        })),
       },
     ],
     allowedMentions: { parse: [] },
