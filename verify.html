@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  /><title>Always Tired · Verify wallet</title
+  ><link rel="icon" href="/icon.svg" />
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      min-height: 100svh;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(ellipse at top, #39265e, #100d20 76%);
+      color: #faf6ff;
+      font: 16px/1.5 system-ui;
+    }
+    main {
+      width: min(92vw, 450px);
+      border-radius: 30px;
+      background: #201932;
+      border: 1px solid #493860;
+      padding: clamp(20px, 6vw, 36px);
+      box-shadow: 0 20px 80px #08041166;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      letter-spacing: 0.16em;
+      font-weight: 800;
+      color: #ffdc9e;
+      font-size: 13px;
+    }
+    h1 {
+      font-size: 34px;
+      line-height: 1.1;
+      letter-spacing: -0.04em;
+    }
+    p {
+      color: #d5cee9;
+    }
+    section {
+      padding: 14px 18px;
+      background: #151124;
+      border-radius: 15px;
+      margin: 22px 0;
+    }
+    strong {
+      display: block;
+      overflow-wrap: anywhere;
+      font: 17px monospace;
+      margin-top: 5px;
+    }
+    button {
+      cursor: pointer;
+      font: inherit;
+      font-weight: 700;
+      color: #21172f;
+      background: #cfbbff;
+      border: none;
+      border-radius: 14px;
+      width: 100%;
+      padding: 15px;
+      margin-bottom: 10px;
+    }
+    button:disabled {
+      opacity: 0.55;
+    }
+    #local {
+      background: #392e51;
+      color: white;
+    }
+    small {
+      color: #b7abc9;
+    }
+    #status {
+      color: #ffdc9e;
+    }
+  </style>
+  <main>
+    <header><img src="/icon.svg" width="44" alt="" />ALWAYS TIRED</header>
+    <h1>Verify your wallet</h1>
+    <p>Sign a free message to check your holder and trait roles.</p>
+    <section hidden><small>YOUR DISCORD ID</small><strong></strong></section>
+    <p role="status" id="status">Checking your private link…</p>
+    <button id="wc" hidden>Connect with WalletConnect</button
+    ><button id="local" hidden>Use browser wallet</button
+    ><button id="sign" hidden>Sign verification message</button>
+    <small
+      >Only sign for your own Discord ID. No payment, token approval or recovery
+      phrase is required.</small
+    >
+  </main>
+  <script src="/wallet.js"></script>
+</html>

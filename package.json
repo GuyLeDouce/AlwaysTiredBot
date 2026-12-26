@@ -4,17 +4,20 @@
   "description": "A Discord bot that shows Always Tired NFTs from your wallet",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "build": "esbuild walletClient.js --bundle --minify --outfile=wallet.js"
   },
-"dependencies": {
-  "discord.js": "^14.11.0",
-  "node-fetch": "^2.6.7",
-  "ethers": "6.17.0",
-  "pg": "^8.11.3",
-  "dotenv": "^16.4.5",
-  "jimp": "^0.22.10"
-},
+  "dependencies": {
+    "discord.js": "^14.11.0",
+    "node-fetch": "^2.6.7",
+    "ethers": "6.17.0",
+    "pg": "^8.11.3",
+    "dotenv": "^16.4.5",
+    "jimp": "^0.22.10",
+    "@walletconnect/ethereum-provider": "2.26.2",
+    "esbuild": "0.28.2"
+  },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.12.0"
   }
 }

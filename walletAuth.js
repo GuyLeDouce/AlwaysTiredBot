@@ -1,0 +1,138 @@
+const { getAddress, verifyMessage } = require("ethers");
+const { randomBytes } = require("node:crypto");
+const fs = require("node:fs");
+const http = require("node:http");
+const random = () => randomBytes(24).toString("hex");
+function sessions(origin, clock = Date.now) {
+  const entries = new Map();
+  function issue(id) {
+    for (const [key, v] of entries)
+      if (v.id === id || clock() >= v.expires) entries.delete(key);
+    const key = random(),
+      start = clock();
+    entries.set(key, { id, start, expires: start + 300000, nonce: random() });
+    return origin + "/#" + key;
+  }
+  function get(key) {
+    const v = entries.get(key);
+    if (!v || clock() >= v.expires) throw Error("expired");
+    return v;
+  }
+  function message(key, address) {
+    const v = get(key);
+    return [
+      new URL(origin).host +
+        " wants you to sign in with your Ethereum account:",
+      getAddress(address),
+      "",
+      "Verify Always Tired holder roles for Discord ID " +
+        v.id +
+        ". Cancel if this is not your ID.",
+      "",
+      "URI: " + origin + "/",
+      "Version: 1",
+      "Chain ID: 1",
+      "Nonce: " + v.nonce,
+      "Issued At: " + new Date(v.start).toISOString(),
+      "Expiration Time: " + new Date(v.expires).toISOString(),
+    ].join("\n");
+  }
+  function consume(key, address, sig) {
+    const v = get(key);
+    if (verifyMessage(message(key, address), sig) !== getAddress(address))
+      throw Error("invalid");
+    entries.delete(key);
+    return v.id;
+  }
+  return { issue, get, message, consume };
+}
+const schema = `CREATE TABLE IF NOT EXISTS at_signed_users(discord_id text PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS at_signed_wallets(address text PRIMARY KEY,discord_id text NOT NULL,verified_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS at_signed_user_idx ON at_signed_wallets(discord_id)`;
+async function save(query, id, address) {
+  const rows = await query(
+    `WITH linked AS (
+ INSERT INTO at_signed_wallets(address,discord_id) VALUES ($2,$1)
+ ON CONFLICT(address) DO UPDATE SET verified_at=now() WHERE at_signed_wallets.discord_id=excluded.discord_id RETURNING discord_id
+ ) INSERT INTO at_signed_users SELECT discord_id FROM linked ON CONFLICT(discord_id) DO UPDATE SET discord_id=excluded.discord_id RETURNING discord_id`,
+    [id, getAddress(address).toLowerCase()],
+  );
+  return !!rows.length;
+}
+function start(query, sync) {
+  const origin = new URL(process.env.VERIFY_ORIGIN).origin;
+  if (!origin.startsWith("https://")) throw Error("HTTPS required");
+  const project = process.env.WALLETCONNECT_PROJECT_ID || "";
+  const projectId = /^[0-9a-f]{32}$/i.test(project) ? project : "";
+  const auth = sessions(origin);
+  const assets = new Map([
+    ["/", ["text/html; charset=utf-8", "verify.html"]],
+    ["/wallet.js", ["application/javascript", "wallet.js"]],
+    ["/icon.svg", ["image/svg+xml", "icon.svg"]],
+  ]);
+  const server = http.createServer(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader(
+      "Content-Security-Policy",
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: wss:; img-src 'self' https: data: blob:; frame-src https://*.walletconnect.com https://*.reown.com; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+    );
+    function send(status, data) {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(data));
+    }
+    if (req.method === "GET" && assets.has(req.url)) {
+      const [type, file] = assets.get(req.url);
+      return fs.readFile(__dirname + "/" + file, (err, buf) => {
+        if (err) return send(503, { error: "Unavailable" });
+        res.writeHead(200, { "Content-Type": type });
+        res.end(buf);
+      });
+    }
+    if (
+      req.method !== "POST" ||
+      req.url !== "/auth" ||
+      req.headers.origin !== origin ||
+      req.headers["content-type"] !== "application/json"
+    )
+      return send(403, { error: "Invalid request." });
+    try {
+      let body = "";
+      for await (const piece of req) {
+        body += piece;
+        if (body.length > 2048)
+          return send(413, { error: "Request too large." });
+      }
+      const { key, address, sig } = JSON.parse(body);
+      const { id, expires } = auth.get(key);
+      if (!address) return send(200, { id, expires, projectId });
+      if (!sig) return send(200, { message: auth.message(key, address) });
+      auth.consume(key, address, sig);
+      try {
+        if (!(await save(query, id, address)))
+          return send(409, {
+            error:
+              "Already verified on another Discord account. Disconnect there first.",
+          });
+      } catch {
+        return send(503, {
+          error: "Could not save. Start again from Discord.",
+        });
+      }
+      send(200, { ok: true });
+      sync(id).catch(() => console.warn("Holder refresh pending"));
+    } catch {
+      send(400, {
+        error: "Invalid or expired proof. Use Verify Wallet in Discord again.",
+      });
+    }
+  });
+  server.listen(Number(process.env.PORT || 3000));
+  console.log(
+    "Signed holder verification ready. WalletConnect configured:",
+    !!projectId,
+  );
+  return { issue: auth.issue, server };
+}
+module.exports = { sessions, start, schema, save };

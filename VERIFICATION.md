@@ -1,7 +1,9 @@
-# Discord holder roles
+# Always Tired holder preview
 
-Add Wallet and /verify open a private Discord form for a public Ethereum address. The bot checks NFT ownership at that address. Anyone can paste a public address, so this cannot prove that a member controls it. Keep sensitive access and payouts independent of these roles. Duplicate links across accounts are blocked. Moderators should review disputed links.
+Use Verify Wallet or /verify to receive a private five-minute link. Confirm the Discord ID before signing the Ethereum login message. Standard Ethereum accounts are supported. Contract wallet signature checks are not included.
 
-Refresh Roles or /holders checks all linked addresses. Manage Wallets or /holders remove:ADDRESS removes an address. Addresses from the previous signed flow are imported once. Legacy image lookup links remain separate.
+Wallet Lookup accepts a public address for one private result. No lookup is stored or used to grant roles. Members must verify each wallet again, including previous links. Manage Wallets and /holders remove:ADDRESS affect only the caller's signed wallets.
 
-Configure HOLDER_RPC_URL for Ethereum mainnet and HOLDER_NFT_KEY for Alchemy. No public web server is necessary. Keep HOLDER_ROLES_LIVE=false while MEE6 handles roles. Before cutover check the bot role hierarchy and test role changes in isolation. Run node --test *.test.js.
+Run npm run build before npm start with Node 22.12+ and a single bot replica. Configure VERIFY_ORIGIN with the HTTPS origin, PORT for the web listener, WALLETCONNECT_PROJECT_ID with the public WalletConnect project ID, HOLDER_RPC_URL for Ethereum mainnet and HOLDER_NFT_KEY for Alchemy. Allow the exact origin in the WalletConnect dashboard. Without an ID only injected browser wallets are available. Login links expire on process restart.
+
+Keep HOLDER_ROLES_LIVE=false during MEE6 testing. Use node --test *.test.js. Compare a multi-wallet collector, a nonholder and a holder with trait roles against independent holdings before enabling changes. Check bot role ordering and test role changes in isolation. MEE6-only assignments are not automatically migrated.

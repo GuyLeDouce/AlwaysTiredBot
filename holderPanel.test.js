@@ -73,7 +73,7 @@ test("preview panel persists and updates in place", async () => {
     messages: { fetch: async () => msg },
     send: async (data) => {
       posts++;
-      assert.equal(data.components[0].components.length, 3);
+      assert.equal(data.components[0].components.length, 4);
       assert.match(data.embeds[0].description, /Preview/);
       return msg;
     },

@@ -1,3 +1,4 @@
+const auth = require("./walletAuth");
 const ui = require("./holderPanel");
 const { getAddress, Contract, JsonRpcProvider } = require("ethers");
 const { SlashCommandBuilder, Events } = require("discord.js");
@@ -25,9 +26,7 @@ const commands = enabled
   ? [
       new SlashCommandBuilder()
         .setName("verify")
-        .setDescription(
-          "Paste your Ethereum address to check Always Tired roles",
-        ),
+        .setDescription("Sign a free message to verify an Always Tired wallet"),
       new SlashCommandBuilder()
         .setName("holders")
         .setDescription("Check linked wallets and refresh your holder role")
@@ -48,7 +47,7 @@ function parseAddress(input) {
 function walletForm() {
   return {
     custom_id: "at:paste",
-    title: "Add a wallet",
+    title: "Look up an Ethereum wallet",
     components: [
       {
         type: 1,
@@ -97,16 +96,19 @@ function install(client, pool, guildId, contract) {
   const live = process.env.HOLDER_ROLES_LIVE === "true";
 
   const query = (sql, args) => pool.query(sql, args).then((r) => r.rows);
-  let ready = false;
-  async function sync(id) {
+  let ready = false,
+    service;
+  async function sync(id, lookupAddress = null) {
     const db = await pool.connect();
     try {
       await db.query("BEGIN");
       await db.query("SELECT pg_advisory_xact_lock($1::bigint)", [id]);
-      const { rows } = await db.query(
-        "SELECT address FROM at_holder_addresses WHERE discord_id=$1",
-        [id],
-      );
+      const { rows } = lookupAddress
+        ? { rows: [{ address: lookupAddress }] }
+        : await db.query(
+            "SELECT address FROM at_signed_wallets WHERE discord_id=$1",
+            [id],
+          );
       const blockTag = rows.length ? await rpc.getBlockNumber() : 0;
       let count = 0n,
         matches = new Set();
@@ -126,16 +128,22 @@ function install(client, pool, guildId, contract) {
             matches = null;
           }
       }
-      if (live) {
+      if (live && !lookupAddress) {
         const guild = await client.guilds.fetch(guildId);
         const member = await guild.members.fetch({ user: id, force: true });
         await applyTier(member, count, matches);
         if (!rows.length)
-          await db.query("DELETE FROM at_role_users WHERE discord_id=$1", [id]);
+          await db.query("DELETE FROM at_signed_users WHERE discord_id=$1", [
+            id,
+          ]);
       }
       await db.query("COMMIT");
       return (
-        (live ? "" : "Preview only • ") +
+        (lookupAddress
+          ? "Lookup only • No wallet linked.\n"
+          : live
+            ? ""
+            : "Preview only • ") +
         count +
         " Always Tired NFTs • " +
         (tier(count) ? "<@&" + tier(count) + ">" : "No holder tier") +
@@ -161,21 +169,46 @@ function install(client, pool, guildId, contract) {
     if (
       i.guildId !== guildId ||
       !action ||
-      (!["verify", "holders", "manage", "paste"].includes(action) &&
+      (!["verify", "holders", "manage", "paste", "lookup"].includes(action) &&
         !action.startsWith("remove:"))
     )
       return;
     try {
-      if (action === "verify") return await i.showModal(walletForm());
+      if (action === "lookup") return await i.showModal(walletForm());
       await i.deferReply({ ephemeral: true });
       const id = i.user.id;
       if (!ready)
         return await i.editReply(
           "Verification is starting. Try again shortly.",
         );
+      if (action === "verify") {
+        if (!service)
+          return await i.editReply(
+            "Verification unavailable. Please try again later.",
+          );
+        return await i.editReply({
+          content:
+            "Open your private link within five minutes. Sign only for Discord ID " +
+            id +
+            ". Never share this link. No transaction or approval is required.",
+          components: [
+            {
+              type: 1,
+              components: [
+                {
+                  type: 2,
+                  style: 5,
+                  label: "Verify Wallet",
+                  url: service.issue(id),
+                },
+              ],
+            },
+          ],
+        });
+      }
       if (action === "manage") {
         const wallets = await query(
-          "SELECT address FROM at_holder_addresses WHERE discord_id=$1 ORDER BY address",
+          "SELECT address FROM at_signed_wallets WHERE discord_id=$1 ORDER BY address",
           [id],
         );
         return await i.editReply({
@@ -185,7 +218,7 @@ function install(client, pool, guildId, contract) {
                 .map((x) => x.address)
                 .join("\n") +
               "\nDisconnect below or use /holders remove:ADDRESS."
-            : "No linked wallets. Choose Add Wallet.",
+            : "No verified wallets. Choose Verify Wallet.",
           components: wallets.slice(0, 5).map(({ address }) => ({
             type: 1,
             components: [
@@ -205,26 +238,14 @@ function install(client, pool, guildId, contract) {
           return await i.editReply(
             "Enter a valid public Ethereum address starting with 0x. Check the spelling and capitalization.",
           );
-        const saved = await query(
-          `WITH linked AS (
-          INSERT INTO at_holder_addresses(address,discord_id) VALUES($2,$1)
-          ON CONFLICT(address) DO UPDATE SET discord_id=excluded.discord_id WHERE at_holder_addresses.discord_id=excluded.discord_id RETURNING discord_id
-        ) INSERT INTO at_role_users SELECT discord_id FROM linked
-        ON CONFLICT(discord_id) DO UPDATE SET discord_id=excluded.discord_id RETURNING discord_id`,
-          [id, address],
-        );
-        if (!saved.length)
-          return await i.editReply(
-            "That address is linked to another account. Contact a moderator if it belongs to you.",
-          );
-        return await i.editReply("Wallet linked.\n" + (await sync(id)));
+        return await i.editReply(await sync(id, address));
       }
       const remove = action.startsWith("remove:")
         ? action.slice(7)
         : i.options?.getString("remove");
       if (remove) {
         const deleted = await query(
-          "DELETE FROM at_holder_addresses WHERE discord_id=$1 AND address=$2 RETURNING address",
+          "DELETE FROM at_signed_wallets WHERE discord_id=$1 AND address=$2 RETURNING address",
           [id, remove.trim().toLowerCase()],
         );
         if (!deleted.length)
@@ -233,7 +254,7 @@ function install(client, pool, guildId, contract) {
           );
       }
       const users = await query(
-        "SELECT 1 FROM at_role_users WHERE discord_id=$1",
+        "SELECT 1 FROM at_signed_users WHERE discord_id=$1",
         [id],
       );
       await i.editReply(
@@ -247,18 +268,8 @@ function install(client, pool, guildId, contract) {
   });
   client.once(Events.ClientReady, async () => {
     try {
-      await query(
-        `CREATE TABLE IF NOT EXISTS at_role_users(discord_id text PRIMARY KEY);
-        DO $$ BEGIN
-          IF to_regclass('at_holder_addresses') IS NULL THEN
-            CREATE TABLE at_holder_addresses(address text PRIMARY KEY,discord_id text NOT NULL,linked_at timestamptz DEFAULT now());
-            IF to_regclass('at_verified') IS NOT NULL THEN
-              INSERT INTO at_holder_addresses SELECT address,discord_id,verified_at FROM at_verified;
-            END IF;
-          END IF;
-        END $$;
-        CREATE INDEX IF NOT EXISTS at_holder_addresses_user ON at_holder_addresses(discord_id)`,
-      );
+      await query(auth.schema);
+      if (process.env.VERIFY_ORIGIN) service = auth.start(query, sync);
       ready = true;
       ui.inspect(nft).catch(() => {});
       ui.publish(client, guildId, live, query, roles).catch((e) =>
@@ -267,7 +278,7 @@ function install(client, pool, guildId, contract) {
       async function sweep() {
         try {
           for (const { discord_id } of await query(
-            "SELECT discord_id FROM at_role_users",
+            "SELECT discord_id FROM at_signed_users",
           )) {
             await sync(discord_id).catch(() =>
               console.warn("Holder refresh failed", discord_id),
