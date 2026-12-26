@@ -35,25 +35,30 @@ test("change tier and remove on sale, preserve other roles", async () => {
   await applyTier(member, 0n);
   assert.deepEqual([...cache], ["team"]);
 });
-test("stacked tiers collapse to one while traits and unrelated roles stay intact", async () => {
+test("191 earns seven tiers, preserves traits and supports upgrades and sales", async () => {
   const { all } = require("./holderPanel");
-  const lower = [1, 3, 6, 11, 20, 40].map(tier);
-  const keep = new Set(["team", ...all, tier(191)]);
-  const cache = new Set([...keep, ...lower]);
-  const removed = [];
+  const starts = [1, 3, 6, 11, 20, 40, 100, 200, 300, 400, 500, 600];
+  const cache = new Set(["team", ...all, tier(191)]);
+  let writes = 0;
   const member = {
     roles: {
       cache,
-      add: () => assert.fail("unexpected add"),
-      remove: (id) => {
-        removed.push(id);
-        cache.delete(id);
+      add: (r) => {
+        writes++;
+        cache.add(r);
+      },
+      remove: (r) => {
+        writes++;
+        cache.delete(r);
       },
     },
   };
-  for (let pass = 0; pass < 2; pass++) {
-    await applyTier(member, 191n, new Set(all));
-    assert.deepEqual(removed, lower);
-    assert.deepEqual(cache, keep);
+  for (const n of [191, 191, 600, 599, 200, 199, 40, 3, 0, ...starts]) {
+    await applyTier(member, BigInt(n), new Set(all));
+    assert.deepEqual(
+      cache,
+      new Set(["team", ...all, ...starts.filter((x) => x <= n).map(tier)]),
+    );
+    if (n === 191) assert.equal(writes, 6);
   }
 });
