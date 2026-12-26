@@ -142,6 +142,7 @@ async function lookup(nft, owner, total, blockTag, read = api) {
   return matches;
 }
 function panel(live) {
+  const paused = !require("./walletAuth").enabled();
   return {
     embeds: [
       {
@@ -151,21 +152,25 @@ function panel(live) {
           (live
             ? ""
             : "**Preview • MEE6 still handles roles.**\nTesting here won’t change your roles.\n\n") +
-          "**Verify Wallet**\nSign a free message for each wallet you own. Your private link expires in five minutes.\n\n**Refresh Roles**\nCheck your combined NFT count, holder tier and trait roles.\n\n**Manage Wallets**\nView or disconnect your wallets privately.\n\n**Wallet Lookup**\nPaste a public address to check NFTs without linking it or earning roles.",
+          (paused
+            ? "**Wallet verification paused**\nCancel any outstanding signing requests. Never bypass a wallet warning."
+            : "**Verify Wallet**\nSign a free message for each wallet you own. Your private link expires in five minutes.") +
+          "\n\n**Refresh Roles**\nCheck your combined NFT count, holder tier and trait roles.\n\n**Manage Wallets**\nView or disconnect your wallets privately.\n\n**Wallet Lookup**\nPaste a public address to check NFTs without linking it or earning roles.",
       },
     ],
     components: [
       {
         type: 1,
         components: [
-          "Verify Wallet",
+          paused ? "Verification Paused" : "Verify Wallet",
           "Refresh Roles",
           "Manage Wallets",
           "Wallet Lookup",
         ].map((label, i) => ({
           type: 2,
           label,
-          style: [3, 1, 2, 2][i],
+          disabled: paused && i === 0,
+          style: [paused ? 2 : 3, 1, 2, 2][i],
           custom_id: ["at:verify", "at:holders", "at:manage", "at:lookup"][i],
         })),
       },

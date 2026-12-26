@@ -182,9 +182,9 @@ function install(client, pool, guildId, contract) {
           "Verification is starting. Try again shortly.",
         );
       if (action === "verify") {
-        if (!service)
+        if (!service?.issue)
           return await i.editReply(
-            "Verification unavailable. Please try again later.",
+            "Verification is paused. Cancel any wallet requests.",
           );
         return await i.editReply({
           content:
@@ -269,7 +269,7 @@ function install(client, pool, guildId, contract) {
   client.once(Events.ClientReady, async () => {
     try {
       await query(auth.schema);
-      if (process.env.VERIFY_ORIGIN) service = auth.start(query, sync);
+      service = auth.start(query, sync);
       ready = true;
       ui.inspect(nft).catch(() => {});
       ui.publish(client, guildId, live, query, roles).catch((e) =>
