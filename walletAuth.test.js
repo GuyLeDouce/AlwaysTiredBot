@@ -115,3 +115,84 @@ test("private prompt is time-limited, account-bound and cannot save signatures",
     403,
   );
 });
+
+test("signed pilot restricts user, wallet and replay", async (t) => {
+  const { start, previewAllowed } = require("./walletAuth");
+  const prev = { ...process.env };
+  t.after(() => {
+    process.env = prev;
+  });
+  const id = "123456789012345678",
+    origin = "https://verify.alwaystirednfts.com",
+    end = Date.now() + 300000;
+  Object.assign(process.env, {
+    PORT: "0",
+    HOLDER_TEST_SIGN: "true",
+    VERIFY_ORIGIN: origin,
+    HOLDER_VERIFY_MODE: "paused",
+    HOLDER_ROLES_LIVE: "false",
+    HOLDER_TEST_USER: id,
+    HOLDER_TEST_UNTIL: new Date(end).toISOString(),
+  });
+  assert(!previewAllowed(id, end));
+  let calls = 0,
+    linked = false;
+  const { issue, server } = start(
+    async (sql, args) => {
+      assert.equal(args[0], id);
+      return linked ? [{}] : [];
+    },
+    async (...args) => {
+      assert.deepEqual(args, [id, null, true]);
+      calls++;
+    },
+  );
+  t.after(() => server.close());
+  assert.equal(issue("987654321098765432"), null);
+  const url = issue(id);
+  assert(url.startsWith(origin + "/pilot#"));
+  const key = url.split("#")[1];
+  const post = (data) =>
+    new Promise((resolve, reject) => {
+      const req = require("node:http").request(
+        {
+          host: "127.0.0.1",
+          port: server.address().port,
+          path: "/auth",
+          method: "POST",
+          headers: {
+            Host: new URL(origin).host,
+            origin,
+            "Content-Type": "application/json",
+          },
+        },
+        (res) => {
+          let raw = "";
+          res.on("data", (d) => (raw += d));
+          res.on("end", () =>
+            resolve({ status: res.statusCode, ...JSON.parse(raw) }),
+          );
+        },
+      );
+      req.on("error", reject);
+      req.end(JSON.stringify(data));
+    });
+  assert.equal((await post({ key: "check" })).status, 403);
+  assert.equal((await post({ key: "wrong" })).status, 400);
+  assert.equal((await post({ key })).preview, false);
+  const w = Wallet.createRandom(),
+    address = w.address;
+  const { message } = await post({ key, address });
+  assert(message.includes(id) && message.startsWith(new URL(origin).host));
+  const proof = { key, address, sig: await w.signMessage(message) };
+  assert.equal((await post(proof)).status, 403);
+  assert.equal(calls, 0);
+  linked = true;
+  proof.key = issue(id).split("#")[1];
+  proof.sig = await w.signMessage(
+    (await post({ key: proof.key, address })).message,
+  );
+  assert.equal((await post(proof)).status, 200);
+  assert.equal((await post(proof)).status, 400);
+  assert.equal(calls, 1);
+});
