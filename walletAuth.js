@@ -104,9 +104,10 @@ function start(query, sync, receipts) {
   const projectId = /^[0-9a-f]{32}$/i.test(project) ? project : "";
   const auth = sessions(origin);
   const base = active ? require("./homeBase").homeBase(query,projectId,Date.now,{
-    id:process.env.HOLDER_TEST_USER,
+    member:receipts?.member,
     async link(id,address,receiptKey) {
-      if(!enabled() || id!==process.env.HOLDER_TEST_USER) throw Error("Disabled");
+      if(!enabled() || !await receipts.member(id)) throw Error("Unavailable");
+      if(receiptKey && !receipts.belongsTo(receiptKey,id))return "mismatch";
       if(!await save(query,id,address)) return "conflict";
       try {
         const capture={};
@@ -259,6 +260,6 @@ function start(query, sync, receipts) {
     "Signed holder verification ready. WalletConnect configured:",
     !!projectId,
   );
-  return { issue: auth.issue, websitePilot: process.env.HOLDER_TEST_USER, server };
+  return { issue: auth.issue, websiteEnabled: !!receipts?.member, server };
 }
 module.exports = { previewAllowed, enabled, sessions, start, schema, save };
