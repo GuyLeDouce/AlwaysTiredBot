@@ -1,0 +1,76 @@
+<!doctype html><meta charset="utf-8" /><meta
+  name="viewport"
+  content="width=device-width,initial-scale=1"
+/>
+<title>Always Tired • Holder verification</title>
+<style>
+  body {
+    background: #171631;
+    color: #fff;
+    font: 18px/1.6 system-ui;
+    margin: 12vh auto;
+    padding: 24px;
+    max-width: 460px;
+  }
+  button {
+    background: #c5baff;
+    border: none;
+    border-radius: 14px;
+    padding: 16px;
+    font: bold 17px system-ui;
+    color: #211641;
+  }
+  small {
+    color: #c5baff;
+    letter-spacing: 3px;
+  }
+  p {
+    overflow-wrap: anywhere;
+  }
+</style>
+<small>ALWAYS TIRED ☾</small>
+<h1>Verify your wallet</h1>
+<p>
+  Open this private link in your wallet browser. Check the Discord ID in the
+  message before signing. Never approve a transaction or share a recovery
+  phrase.
+</p>
+<button>Connect and sign</button>
+<p role="status"></p>
+<script>
+  const button = document.querySelector("button"),
+    statusLine = document.querySelector("[role=status]");
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      if (!window.ethereum)
+        throw Error("Open the link in a wallet browser such as MetaMask.");
+      const [address] = await ethereum.request({
+        method: "eth_requestAccounts",
+      });
+      async function post(sig) {
+        const r = await fetch("/proof", {
+          method: "POST",
+          body: JSON.stringify({ address, key: location.hash.slice(1), sig }),
+        });
+        const text = await r.text();
+        if (!r.ok) throw Error(text);
+        return text;
+      }
+      const msg = await post();
+      const hex =
+        "0x" +
+        Array.from(new TextEncoder().encode(msg), (x) =>
+          x.toString(16).padStart(2, "0"),
+        ).join("");
+      const sig = await ethereum.request({
+        method: "personal_sign",
+        params: [hex, address],
+      });
+      statusLine.textContent = await post(sig);
+    } catch (e) {
+      statusLine.textContent = e.message;
+      button.disabled = false;
+    }
+  };
+</script>
