@@ -185,6 +185,9 @@ class FightService {
     this.leaderboardService = leaderboardService;
     this.dripService = dripService;
     this.activeFights = new Map();
+    if (leaderboardService?.pool && client.once) {
+      client.once(require('discord.js').Events.ClientReady, () => scheduleWarriors(this));
+    }
   }
 
   hasActiveFight(guildId) {
@@ -1292,7 +1295,9 @@ class FightService {
   }
 
   buildLobbyEmbed(state) {
-    const countdownText = state.type === 'normal'
+    const countdownText = state.automated
+      ? '<t:' + Math.floor(state.startAt / 1000) + ':F>'
+      : state.type === 'normal'
       ? `<t:${Math.floor(state.startAt / 1000)}:R>`
       : 'Waiting for the host to run `/startfight`.';
 
@@ -1370,9 +1375,17 @@ class FightService {
       return;
     }
 
-    const users = await reaction.users.fetch().catch(() => null);
-    if (!users) {
-      await this.updateLobbyMessage(state);
+    const users = new Map();
+    let after;
+    try {
+      for (;;) {
+        const page = await reaction.users.fetch({limit: 100, after});
+        for (const [id,user] of page) users.set(id,user);
+        if (page.size < 100 || page.lastKey() === after) break;
+        after = page.lastKey();
+      }
+    } catch (error) {
+      console.error('Failed to refresh cup reactions', error);
       return;
     }
 
@@ -1507,6 +1520,178 @@ class FightService {
 
     await logChannel.send({ embeds: [embed] }).catch(() => null);
   }
+}
+
+const CHANNEL = '1397927067739226182';
+const ROLE = '972038170235531275';
+const MINUTE = 60000;
+const eastern = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+});
+
+function clock(ms) {
+  const {year, month, day, hour, minute} = Object.fromEntries(
+    eastern.formatToParts(ms).map(p => [p.type, p.value]));
+  const date = [year, month, day].join('-');
+  const dow = new Date(date).getUTCDay();
+  return {date, dow, time: Number(hour)*60 + Number(minute)};
+}
+
+function nextFight(ms) {
+  // Probe at 15:00 UTC, then correct for the offset on the target date.
+  let probe = Date.parse(clock(ms).date) + 15*60*MINUTE;
+  for (;; probe += 86400000) {
+    const {dow, time} = clock(probe);
+    const start = probe + (900-time)*MINUTE;
+    if ([1,3,5].includes(dow) && start >= ms) return start;
+  }
+}
+
+async function tick(service, db, now = Date.now()) {
+  const {date, dow, time} = clock(now);
+  const {rows:[row]} = await db.query('SELECT data FROM warriors_schedule WHERE id=1');
+  const data = row.data;
+  const save = () => db.query('UPDATE warriors_schedule SET data=$1 WHERE id=1', [JSON.stringify(data)]);
+  const channel = await service.client.channels.fetch(CHANNEL);
+  const guildId = channel.guildId;
+  const board = service.leaderboardService;
+  const ping = (message, extra = {}) => channel.send({
+    content: '<@&'+ROLE+'> '+message, allowedMentions:{parse:[],roles:[ROLE]}, ...extra
+  });
+  const month = date.slice(0,7);
+  const label = new Date(month+'-01').toLocaleString('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
+  const standings = () => board.getMonthlyGlobalLeaderboard(guildId, month+'-01', 10);
+  if (date > '2027-01-02' && [2,4,6].includes(dow) && time >= 900 && data.board !== date) {
+    const rows = await standings();
+    if (data.notice !== date) {
+      await ping('☕ Time to check the **ME/CFS Warriors** leaderboard. Who’s on top this month?');
+      data.notice = date;
+      await save();
+    }
+    await channel.send({embeds:[board.buildGlobalLeaderboardEmbed(rows, 'Month: '+label)]});
+    data.board = date;
+    await save();
+  }
+
+  const last = new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5)), 0));
+  const closing = date === last.toISOString().slice(0,10) && time >= 1200;
+  const awardMonth = closing ? month : new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth(), 0)).toISOString().slice(0,7);
+  if (awardMonth >= '2027-01' && data.champion !== awardMonth && (closing || dow !== 0)) {
+    const awardLabel = new Date(awardMonth+'-01').toLocaleString('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
+    const [winner] = await board.getMonthlyGlobalLeaderboard(guildId, awardMonth+'-01', 1);
+    if (winner) {
+      const id = winner.user_id;
+      await channel.send({
+        content: '# 🏆 ME/CFS WARRIORS • '+awardLabel+' 🏆\n## 👑 <@'+id+'> takes the crown!\n'+
+          '**'+winner.total_wins+' wins • '+winner.total_top3+' podiums • '+winner.total_kills+
+          ' eliminations** across '+winner.total_games_played+' fights.\n\nRaise your cups for our champion and every warrior who showed up this month. ☕💙',
+        allowedMentions:{parse:[],users:[id]}
+      });
+    }
+    data.champion = awardMonth;
+    await save();
+  }
+
+  // A claimed game may have paid out before a restart. Never replay it.
+  if (data.running) {
+    console.warn('Interrupted Warriors game, skipping replay', data.running);
+    delete data.running;
+    await save();
+  }
+  if (now < data.reopen) return;
+  let state = service.activeFights.get(guildId);
+  if (state && !state.automated) return;
+  if (!data.start || now >= data.start + 60*MINUTE) {
+    data.start = nextFight(now);
+    data.warned = false;
+    if (state) state.startAt = data.start;
+    await save();
+  }
+  if (!state || state.lobbyMessageId !== data.message) {
+    state = createFightState({guildId, channelId:CHANNEL, hostId:service.client.user.id,
+      hostMention:'Always Tired Bot', type:'staff', lobbyMessageId:data.message});
+    state.automated = true;
+    state.startAt = data.start;
+    if (data.message) {
+      try { await channel.messages.fetch(data.message); }
+      catch (error) {
+        if (error.code !== 10008) throw error;
+        delete data.message;
+      }
+    }
+    if (!data.message) {
+      if (!dow) return;
+      const message = await ping('☕ **ME/CFS Warriors lobby is OPEN! HIT THE CUP** below to join.',
+        {embeds:[service.buildLobbyEmbed(state)]});
+      state.lobbyMessageId = data.message = message.id;
+      await save();
+    }
+    const lobby = await channel.messages.fetch(data.message);
+    await lobby.react(JOIN_EMOJI);
+    service.activeFights.set(guildId,state);
+    await service.refreshLobbyParticipants(state);
+  }
+  if (now < data.start) {
+    if (!data.warned && now >= data.start - 5*MINUTE) {
+      await ping('⚔️ ME/CFS Warriors starts <t:'+Math.floor(data.start/1000)+':R>! **HIT THE CUP** ☕ https://discord.com/channels/'+guildId+'/'+CHANNEL+'/'+data.message);
+      data.warned = true;
+      await save();
+    }
+    return;
+  }
+  data.running = data.message;
+  delete data.message;
+  delete data.start;
+  data.reopen = now + 20*MINUTE;
+  await save();
+  try {
+    await service.startFight(state);
+    data.reopen = Date.now() + 20*MINUTE;
+    if (!state.cancelled) {
+      const podium = [...state.playerStats.values()].filter(p => !p.isBot)
+        .sort((a,b) => (a.placement ?? Infinity)-(b.placement ?? Infinity) || b.kills-a.kills)
+        .slice(0,3).map((p,i) => ['🥇','🥈','🥉'][i]+' <@'+p.id+'>');
+      if (podium.length) await channel.send({content:'## ☕ ME/CFS Warriors • Top 3\n'+podium.join('\n'),
+        allowedMentions:{parse:[]}});
+    }
+  } finally {
+    if (service.activeFights.get(guildId) === state) service.activeFights.delete(guildId);
+    delete data.running;
+    data.reopen = Math.max(data.reopen, Date.now()+20*MINUTE);
+    await save();
+  }
+}
+
+function scheduleWarriors(service) {
+  let initialized = false;
+  async function poll() {
+    const pool = service.leaderboardService.pool;
+    if (!initialized) {
+      await pool.query('CREATE TABLE IF NOT EXISTS warriors_schedule (id integer PRIMARY KEY, data jsonb NOT NULL)');
+      await pool.query("INSERT INTO warriors_schedule VALUES (1, '{}') ON CONFLICT DO NOTHING");
+      initialized = true;
+      console.log('Warriors schedule ready • America/Toronto • 2027-01-02 15:00');
+    }
+    const {date,time} = clock(Date.now());
+    if (date < '2027-01-02' || (date === '2027-01-02' && time < 900)) return;
+    const db = await pool.connect();
+    let locked = false;
+    try {
+      locked = (await db.query('SELECT pg_try_advisory_lock(1397927067) AS ok')).rows[0].ok;
+      if (locked) await tick(service,db);
+    } finally {
+      try {
+        if (locked) await db.query('SELECT pg_advisory_unlock(1397927067)');
+      } catch (error) { db.release(error); throw error; }
+      db.release();
+    }
+  }
+  function run() {
+    poll().catch(error => console.error('Warriors schedule failed',error))
+      .finally(() => setTimeout(run, 10000-Date.now()%10000));
+  }
+  run();
 }
 
 module.exports = {
