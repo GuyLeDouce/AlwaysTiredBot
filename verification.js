@@ -92,6 +92,14 @@ function roleReceipt(count,before,after) {
   if(lines.length===2)lines.push("No holder or trait roles.");
   return lines.join("\n");
 }
+function receiptEmbed(content){
+  return {
+    embeds:[{title:"✅ Discord verification successful",color:0x52be94,
+      description:content,footer:{text:"Always Tired • Verified roles across linked wallets"},
+      timestamp:new Date().toISOString()}],
+    allowedMentions:{parse:[]}
+  };
+}
 function receiptStore(){
   const entries=new Map();
   return {
@@ -105,13 +113,21 @@ function receiptStore(){
       const i=entries.get(key);
       if(!i || i.user.id!==id || !content)return "unavailable";
       entries.delete(key);
+      const payload=receiptEmbed(content);
       try{
-        await i.editReply({content,components:[],allowedMentions:{parse:[]}});
-        console.log("Private verification receipt delivered");
+        await i.followUp({...payload,flags:64});
+        console.log("Private verification embed sent");
+        i.editReply({content:"✅ Verified • See your private receipt below. Use Refresh Roles to check again.",components:[]}).catch(()=>{});
         return "delivered";
       }catch{
-        console.warn("Private verification receipt unavailable");
-        return "unavailable";
+        try{
+          await i.editReply({...payload,content:"",components:[]});
+          console.log("Private verification embed fallback edited");
+          return "delivered";
+        }catch{
+          console.warn("Private verification receipt unavailable");
+          return "unavailable";
+        }
       }
     }
   };
@@ -190,7 +206,11 @@ function install(client, pool, guildId, contract) {
               ))
           )
             throw Error("Role mismatch");
-          if(capture && matches)capture.content=roleReceipt(count,before,updated.roles.cache);
+          if(capture && matches){
+            capture.content=roleReceipt(count,before,updated.roles.cache);
+            capture.summary={count:String(count),holders:earned.length,traits:matches.size,
+              changed:[...roles,...ui.all].some(r=>before.has(r)!==updated.roles.cache.has(r))};
+          }
           if (id === process.env.HOLDER_TEST_USER)
             console.log(
               "Holder tiers confirmed",
@@ -341,6 +361,11 @@ function install(client, pool, guildId, contract) {
         "SELECT 1 FROM at_signed_users WHERE discord_id=$1",
         [id],
       );
+      if(users.length && action==="holders" && live && id===service?.websitePilot){
+        const capture={};
+        const report=await sync(id,null,false,capture);
+        return await i.editReply(capture.content?receiptEmbed(capture.content):report);
+      }
       await i.editReply(
         users.length ? await sync(id) : "Use /verify to connect a wallet.",
       );

@@ -113,7 +113,7 @@ function start(query, sync, receipts) {
         const report=await sync(id,null,false,capture);
         if(receiptKey && capture.content){
           const receipt=await receipts.deliver(receiptKey,id,capture.content);
-          return {result:"synced",receipt};
+          return {result:"synced",receipt,summary:capture.summary};
         }
         return report.startsWith("Preview") || report.includes("Trait data unavailable") ? "pending" : "synced";
       } catch { return "pending"; }
