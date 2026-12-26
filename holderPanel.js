@@ -54,7 +54,11 @@ async function api(method, params) {
   return res.json();
 }
 const cache = new Map();
-let database;
+let database, root;
+const misses = {};
+function note(s) {
+  misses[s] = (misses[s] || 0) + 1;
+}
 async function resolve(nft, item) {
   const token = BigInt(item.tokenId).toString();
   const key = nft.target + ":" + token;
@@ -67,7 +71,7 @@ async function resolve(nft, item) {
     ["function tokenURI(uint256) view returns(string)"],
     nft.runner,
   );
-  const uri = await contract.tokenURI(token);
+  const uri = root ? root + token : await contract.tokenURI(token);
   const match = uri.match(
     /^(?:ipfs:\/\/(?:ipfs\/)?|https:\/\/[^/]+\/ipfs\/)([a-zA-Z0-9]+\/[a-zA-Z0-9_.-]+)$/,
   );
@@ -77,17 +81,24 @@ async function resolve(nft, item) {
     "https://always-tired.mypinata.cloud/ipfs/",
     "https://gateway.pinata.cloud/ipfs/",
     "https://dweb.link/ipfs/",
+    "https://ipfs.filebase.io/ipfs/",
+    "https://w3s.link/ipfs/",
   ]) {
     try {
       const res = await fetch(gateway + match[1], {
         signal: AbortSignal.timeout(6000),
-        redirect: "error",
+        redirect: "follow",
       });
-      if (!res.ok) continue;
+      if (!res.ok) {
+        note(new URL(gateway).hostname + res.status);
+        continue;
+      }
       const found = traits((await res.json()).attributes);
       cache.set(key, found);
       return found;
-    } catch {}
+    } catch (e) {
+      note(new URL(gateway).hostname + e.name);
+    }
   }
   throw Error("Missing metadata");
 }
@@ -263,35 +274,48 @@ async function inspect(nft) {
       report();
       return;
     }
+    const base = (await contract.tokenURI(150)).replace(/\/150$/, "/");
+    if (
+      base.endsWith("/") &&
+      (await contract.tokenURI(1)) === base + "1" &&
+      (await contract.tokenURI(supply)) === base + supply
+    )
+      root = base;
     let startToken;
     const seen = new Set(),
       missing = [];
-    for (let i = 0; i < 85; i++) {
-      const data = await api("getNFTsForContract", {
-        contractAddress: nft.target,
-        withMetadata: "true",
-        limit: 100,
-        ...(startToken ? { startToken } : {}),
-      });
-      for (const item of data.nfts) {
-        const token = BigInt(item.tokenId).toString();
-        if (
-          seen.has(token) ||
-          item.contract.address.toLowerCase() !== nft.target.toLowerCase()
-        )
-          throw Error("Invalid inventory");
-        seen.add(token);
-        if (!results[token])
-          try {
-            results[token] = [...traits(item.raw?.metadata?.attributes)];
-          } catch {
-            missing.push(item);
-          }
+    if (root && saved && results[1] && results[supply]) {
+      for (let i = 1; i <= supply; i++) {
+        seen.add(String(i));
+        if (!results[i]) missing.push({ tokenId: i });
       }
-      startToken = data.pageKey;
-      if (!startToken) break;
-      await new Promise((r) => setTimeout(r, 350));
-    }
+    } else
+      for (let i = 0; i < 85; i++) {
+        const data = await api("getNFTsForContract", {
+          contractAddress: nft.target,
+          withMetadata: "true",
+          limit: 100,
+          ...(startToken ? { startToken } : {}),
+        });
+        for (const item of data.nfts) {
+          const token = BigInt(item.tokenId).toString();
+          if (
+            seen.has(token) ||
+            item.contract.address.toLowerCase() !== nft.target.toLowerCase()
+          )
+            throw Error("Invalid inventory");
+          seen.add(token);
+          if (!results[token])
+            try {
+              results[token] = [...traits(item.raw?.metadata?.attributes)];
+            } catch {
+              missing.push(item);
+            }
+        }
+        startToken = data.pageKey;
+        if (!startToken) break;
+        await new Promise((r) => setTimeout(r, 350));
+      }
     if (seen.size !== supply) throw Error("Incomplete collection");
     const save = async () =>
       database(
@@ -300,7 +324,7 @@ async function inspect(nft) {
       );
     restore();
     await save();
-    console.log("Holder fallback queue", missing.length);
+    console.log("Holder fallback queue", missing.length, !!root);
     async function worker() {
       while (missing.length) {
         const item = missing.shift();
@@ -308,13 +332,22 @@ async function inspect(nft) {
           results[BigInt(item.tokenId).toString()] = [
             ...(await resolve(nft, item)),
           ];
-        } catch {}
-        await new Promise((r) => setTimeout(r, 200));
+        } catch (e) {
+          note(e.code || e.message.slice(0, 20));
+        }
+        if (missing.length % 50 === 0)
+          console.log(
+            "Holder remaining",
+            missing.length,
+            JSON.stringify(misses),
+          );
+        await new Promise((r) => setTimeout(r, 500));
       }
     }
     await Promise.all(Array.from({ length: 4 }, worker));
     await save();
     report();
+    console.log("Holder gateway stats", JSON.stringify(misses));
   } catch (e) {
     console.warn("Holder coverage check failed", e.code || e.name);
   }
