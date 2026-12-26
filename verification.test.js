@@ -72,6 +72,8 @@ test("private receipt is account-bound, single-use and only names managed roles"
  assert.ok(!msg.includes('staff'))
  const store=receiptStore(), edits=[]
  const key=store.issue({user:{id:'me'},editReply:r=>edits.push(r)})
+ assert.equal(store.belongsTo(key,'other'),false)
+ assert.equal(store.belongsTo(key,'me'),true)
  assert.equal(await store.deliver(key,'other',msg),'unavailable')
  assert.equal(await store.deliver(key,'me',msg),'delivered')
  assert.equal(await store.deliver(key,'me',msg),'unavailable')
