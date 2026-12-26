@@ -48,7 +48,7 @@ test('private Discord OAuth and wallet proofs work in either order',async()=>{
    assert.equal(opts.headers.Authorization,'Bearer test')
    return {ok:true,json:async()=>({id:user})}
   },
-  async link(who,address){assert.equal(who,id);assert.equal(address,a.address.toLowerCase());links++;return 'synced'}
+  async link(who,address,key){assert.equal(key,links===0?'a'.repeat(48):null);assert.equal(who,id);assert.equal(address,a.address.toLowerCase());links++;return 'synced'}
  })
  function post(path,data={},origin=path==='wallet'?wallet:site){
   return route({url:'/base/'+path,headers:{origin,'content-type':'text/plain'},method:'POST',async *[Symbol.asyncIterator](){yield JSON.stringify(data)}},{setHeader(){}},(status,x)=>({status,...x}))
@@ -84,7 +84,7 @@ test('private Discord OAuth and wallet proofs work in either order',async()=>{
   if(first)discord=await oauth()
   proof=await sign()
   if(!first)discord=await oauth()
-  const pair={discord,proof,address:a.address.toLowerCase()}
+  const pair={discord,proof,receiptKey:first?'a'.repeat(48):undefined,address:a.address.toLowerCase()}
   assert.equal((await post('link',{...pair,address:'wrong'})).status,403)
   assert.equal((await post('link',pair,'https://www.alwaystirednfts.com')).status,403)
   assert.equal((await post('link',pair)).result,'synced')
