@@ -40,7 +40,14 @@ test('Community Discord OAuth and wallet proofs work in either order',async()=>{
  const id='826581856400179210', a=Wallet.createRandom()
  const second="123456789012345678"
  let user=id,links=0,time=Date.now(),challenge
- const route=homeBase(async()=>[],'demo',()=>time,{member:async who=>[id,second].includes(who),
+ let reads=0
+ const route=homeBase(async(sql,params)=>{
+   if(sql.startsWith("SELECT 1"))return []
+   reads++
+   assert.match(sql,/WHERE discord_id=\$1 ORDER BY verified_at DESC/)
+   assert.deepEqual(params,[user])
+   return user===id?[{address:a.address},{address:'0x'+'b'.repeat(40)}]:[]
+ },'demo',()=>time,{member:async who=>[id,second].includes(who),
   async request(url,opts){
    if(url.endsWith('/token')){
     assert.equal(require('node:crypto').createHash('sha256').update(opts.body.get('code_verifier')).digest('base64url'),challenge)
@@ -54,8 +61,8 @@ test('Community Discord OAuth and wallet proofs work in either order',async()=>{
  function post(path,data={},origin=path==='wallet'?wallet:site){
   return route({url:'/base/'+path,headers:{origin,'content-type':'text/plain'},method:'POST',async *[Symbol.asyncIterator](){yield JSON.stringify(data)}},{setHeader(){}},(status,x)=>({status,...x}))
  }
- async function oauth(){
-  const {secret,url}=await post('oauth'),params=new URL(url).searchParams
+ async function oauth(siteLogin=false){
+  const {secret,url}=await post('oauth',{siteLogin}),params=new URL(url).searchParams
   challenge=params.get('code_challenge')
   assert.equal(params.get('scope'),'identify')
   let location
@@ -66,11 +73,13 @@ test('Community Discord OAuth and wallet proofs work in either order',async()=>{
   assert.equal(await cb('invalid'),'expired')
   const key=await cb(params.get('state'))
   assert.equal(await cb(params.get('state')),'expired')
-  if(![id,second].includes(user)){assert.equal(key,'restricted');return}
+  if(!siteLogin&&![id,second].includes(user)){assert.equal(key,'restricted');return}
   assert.equal((await post('discord',{key,proof:'wrong'})).status,403)
-  const d=await post('discord',{key,proof:secret})
+  const d=await post('discord',{key,proof:secret,id})
   assert.equal(d.id,user)
-  assert.equal((await post('discord',{key,proof:secret})).status,403)
+  if(siteLogin)assert.deepEqual(d.wallets,user===id?[a.address.toLowerCase(),'0x'+'b'.repeat(40)]:[])
+  else assert.equal(d.wallets,undefined)
+  assert.equal((await post('discord',{key,proof:secret,id})).status,403)
   return d.discord
  }
  async function sign(){
@@ -79,7 +88,11 @@ test('Community Discord OAuth and wallet proofs work in either order',async()=>{
   const {url}=await post('wallet',{key,address,signature:await a.signMessage(message)})
   return (await post('return',{key:url.split('/').pop(),proof:secret})).walletProof
  }
- user='888888888888888888';await oauth();user=id
+ user='888888888888888888';await oauth();await oauth(true)
+ user=second;await oauth(true)
+ user=id;await oauth(true)
+ assert.equal(reads,3)
+ assert.equal(links,0)
  for(const first of [true,false]){
   user=first?id:second
   let discord,proof
