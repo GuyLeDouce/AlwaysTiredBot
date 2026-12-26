@@ -16,11 +16,9 @@ const roles = [
   "1150726781087780905",
   "1150726996205244446",
 ];
-const tier = (n) =>
-  roles[
-    [1, 3, 6, 11, 20, 40, 100, 200, 300, 400, 500, 600].filter((x) => n >= x)
-      .length - 1
-  ];
+const thresholds = [1, 3, 6, 11, 20, 40, 100, 200, 300, 400, 500, 600];
+const tiers = (n) => roles.filter((_, i) => n >= thresholds[i]);
+const tier = (n) => tiers(n).at(-1);
 const enabled = !!process.env.HOLDER_RPC_URL;
 const commands = enabled
   ? [
@@ -75,10 +73,11 @@ async function applyTier(member, n, traits = null) {
       else if (!traits.has(role) && member.roles.cache.has(role))
         await member.roles.remove(role);
     }
-  const next = tier(n);
-  if (next && !member.roles.cache.has(next)) await member.roles.add(next);
+  const earned = tiers(n);
+  for (const role of earned)
+    if (!member.roles.cache.has(role)) await member.roles.add(role);
   for (const role of roles)
-    if (role !== next && member.roles.cache.has(role))
+    if (!earned.includes(role) && member.roles.cache.has(role))
       await member.roles.remove(role);
 }
 function install(client, pool, guildId, contract) {
@@ -140,24 +139,33 @@ function install(client, pool, guildId, contract) {
         )
           throw Error("Private check unavailable");
         await applyTier(member, count, matches);
-        if (pilot) {
+        {
+          const earned = tiers(count);
           const updated = await guild.members.fetch({ user: id, force: true });
           if (
             roles.some(
-              (role) =>
-                updated.roles.cache.has(role) !== (role === tier(count)),
+              (role) => updated.roles.cache.has(role) !== earned.includes(role),
             ) ||
-            [...ui.all].some(
-              (role) => updated.roles.cache.has(role) !== matches.has(role),
-            )
+            (matches &&
+              [...ui.all].some(
+                (role) => updated.roles.cache.has(role) !== matches.has(role),
+              ))
           )
             throw Error("Role mismatch");
-          console.log(
-            "Private holder test verified",
-            String(count),
-            tier(count),
-            [...matches].join(","),
-          );
+          if (id === process.env.HOLDER_TEST_USER)
+            console.log(
+              "Holder tiers confirmed",
+              String(count),
+              earned.length,
+              matches?.size,
+            );
+          if (pilot)
+            console.log(
+              "Private holder test verified",
+              String(count),
+              tier(count),
+              [...matches].join(","),
+            );
         }
         if (!rows.length)
           await db.query("DELETE FROM at_signed_users WHERE discord_id=$1", [
@@ -173,7 +181,9 @@ function install(client, pool, guildId, contract) {
             : "Preview only • ") +
         count +
         " Always Tired NFTs • " +
-        (tier(count) ? "<@&" + tier(count) + ">" : "No holder tier") +
+        (tiers(count)
+          .map((role) => "<@&" + role + ">")
+          .join(" ") || "No holder tier") +
         "\n" +
         (matches
           ? "Trait roles • " +
