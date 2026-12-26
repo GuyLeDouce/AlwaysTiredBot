@@ -59,7 +59,32 @@ async function save(query, id, address) {
   );
   return !!rows.length;
 }
+function enabled() {
+  return (
+    process.env.HOLDER_VERIFY_MODE === "enabled" &&
+    process.env.VERIFY_ORIGIN === "https://verify.alwaystirednfts.com"
+  );
+}
 function start(query, sync) {
+  const active = enabled();
+  if (!active) {
+    const server = http.createServer((req, res) => {
+      res.writeHead(req.method === "GET" && req.url === "/" ? 200 : 403, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      });
+      res.end(
+        "Always Tired wallet verification is paused. Do not connect or sign. Close any outstanding wallet requests.",
+      );
+    });
+    server.listen(Number(process.env.PORT || 3000));
+    console.log(
+      "Verification paused. No wallet connections or proofs accepted.",
+    );
+    return { server };
+  }
   const origin = new URL(process.env.VERIFY_ORIGIN).origin;
   if (!origin.startsWith("https://")) throw Error("HTTPS required");
   const project = process.env.WALLETCONNECT_PROJECT_ID || "";
@@ -82,6 +107,8 @@ function start(query, sync) {
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(data));
     }
+    if (req.headers.host !== new URL(origin).host)
+      return send(403, { error: "Invalid verification domain." });
     if (req.method === "GET" && assets.has(req.url)) {
       const [type, file] = assets.get(req.url);
       return fs.readFile(__dirname + "/" + file, (err, buf) => {
@@ -136,4 +163,4 @@ function start(query, sync) {
   );
   return { issue: auth.issue, server };
 }
-module.exports = { sessions, start, schema, save };
+module.exports = { enabled, sessions, start, schema, save };
