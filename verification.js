@@ -1,12 +1,5 @@
 const ui = require("./holderPanel");
-const { randomBytes } = require("node:crypto");
-const { createServer } = require("node:http");
-const {
-  verifyMessage,
-  getAddress,
-  Contract,
-  JsonRpcProvider,
-} = require("ethers");
+const { getAddress, Contract, JsonRpcProvider } = require("ethers");
 const { SlashCommandBuilder, Events } = require("discord.js");
 const roles = [
   "1013395565280755762",
@@ -27,54 +20,53 @@ const tier = (n) =>
     [1, 3, 6, 11, 20, 40, 100, 200, 300, 400, 500, 600].filter((x) => n >= x)
       .length - 1
   ];
-const enabled = !!process.env.VERIFY_ORIGIN;
+const enabled = !!process.env.HOLDER_RPC_URL;
 const commands = enabled
   ? [
       new SlashCommandBuilder()
         .setName("verify")
-        .setDescription("Prove wallet ownership for Always Tired holder roles"),
+        .setDescription(
+          "Paste your Ethereum address to check Always Tired roles",
+        ),
       new SlashCommandBuilder()
         .setName("holders")
-        .setDescription("Check verified wallets and refresh your holder role")
+        .setDescription("Check linked wallets and refresh your holder role")
         .addStringOption((o) =>
-          o
-            .setName("remove")
-            .setDescription("Disconnect this verified address"),
+          o.setName("remove").setDescription("Disconnect this linked address"),
         ),
     ]
   : [];
-function challenges(origin) {
-  const pending = new Map();
-  function issue(id) {
-    for (const [key, v] of pending)
-      if (v.id === id || v.until <= Date.now()) pending.delete(key);
-    const key = randomBytes(24).toString("hex");
-    pending.set(key, { id, until: Date.now() + 300000 });
-    return key;
+function parseAddress(input) {
+  const raw = input.trim();
+  if (!/^0x[a-fA-F0-9]{40}$/.test(raw) || /^0x0{40}$/.test(raw)) return null;
+  try {
+    return getAddress(raw).toLowerCase();
+  } catch {
+    return null;
   }
-  function message(key, address) {
-    const v = pending.get(key);
-    if (!v || v.until <= Date.now()) throw Error("Expired");
-    return [
-      origin + " wants you to verify an Ethereum wallet for Always Tired.",
-      getAddress(address),
-      "",
-      "Link to Discord user " +
-        v.id +
-        " for holder roles only. Cancel if this is not your Discord ID.",
-      "Chain ID: 1",
-      "Nonce: " + key,
-      "Expires: " + new Date(v.until).toISOString(),
-    ].join("\n");
-  }
-  function consume(key, address, sig) {
-    if (verifyMessage(message(key, address), sig) !== getAddress(address))
-      throw Error("Invalid signature");
-    const { id } = pending.get(key);
-    pending.delete(key);
-    return id;
-  }
-  return { issue, message, consume };
+}
+function walletForm() {
+  return {
+    custom_id: "at:paste",
+    title: "Add a wallet",
+    components: [
+      {
+        type: 1,
+        components: [
+          {
+            type: 4,
+            style: 1,
+            custom_id: "address",
+            label: "Public Ethereum address",
+            placeholder: "0x…",
+            required: true,
+            min_length: 42,
+            max_length: 44,
+          },
+        ],
+      },
+    ],
+  };
 }
 async function applyTier(member, n, traits = null) {
   if (traits)
@@ -92,9 +84,6 @@ async function applyTier(member, n, traits = null) {
 }
 function install(client, pool, guildId, contract) {
   if (!enabled) return;
-  const origin = new URL(process.env.VERIFY_ORIGIN).origin;
-  if (!origin.startsWith("https://") || !process.env.HOLDER_RPC_URL)
-    throw Error("Verification needs HTTPS and an Ethereum RPC");
   const rpc = new JsonRpcProvider(process.env.HOLDER_RPC_URL, 1);
   const nft = new Contract(
     contract,
@@ -106,7 +95,7 @@ function install(client, pool, guildId, contract) {
     rpc,
   );
   const live = process.env.HOLDER_ROLES_LIVE === "true";
-  const proof = challenges(origin);
+
   const query = (sql, args) => pool.query(sql, args).then((r) => r.rows);
   let ready = false;
   async function sync(id) {
@@ -115,7 +104,7 @@ function install(client, pool, guildId, contract) {
       await db.query("BEGIN");
       await db.query("SELECT pg_advisory_xact_lock($1::bigint)", [id]);
       const { rows } = await db.query(
-        "SELECT address FROM at_verified WHERE discord_id=$1",
+        "SELECT address FROM at_holder_addresses WHERE discord_id=$1",
         [id],
       );
       const blockTag = rows.length ? await rpc.getBlockNumber() : 0;
@@ -166,17 +155,18 @@ function install(client, pool, guildId, contract) {
   client.on("interactionCreate", async (i) => {
     const action = i.isChatInputCommand()
       ? i.commandName
-      : i.isButton() && i.customId.startsWith("at:")
+      : (i.isButton() || i.isModalSubmit()) && i.customId.startsWith("at:")
         ? i.customId.slice(3)
         : null;
     if (
       i.guildId !== guildId ||
       !action ||
-      (!["verify", "holders", "manage"].includes(action) &&
+      (!["verify", "holders", "manage", "paste"].includes(action) &&
         !action.startsWith("remove:"))
     )
       return;
     try {
+      if (action === "verify") return await i.showModal(walletForm());
       await i.deferReply({ ephemeral: true });
       const id = i.user.id;
       if (!ready)
@@ -185,7 +175,7 @@ function install(client, pool, guildId, contract) {
         );
       if (action === "manage") {
         const wallets = await query(
-          "SELECT address FROM at_verified WHERE discord_id=$1 ORDER BY address",
+          "SELECT address FROM at_holder_addresses WHERE discord_id=$1 ORDER BY address",
           [id],
         );
         return await i.editReply({
@@ -195,43 +185,51 @@ function install(client, pool, guildId, contract) {
                 .map((x) => x.address)
                 .join("\n") +
               "\nDisconnect below or use /holders remove:ADDRESS."
-            : "No verified wallets. Choose Verify Wallet.",
-          components: wallets
-            .slice(0, 5)
-            .map(({ address }) => ({
-              type: 1,
-              components: [
-                {
-                  type: 2,
-                  style: 4,
-                  custom_id: "at:remove:" + address,
-                  label: "Disconnect " + address,
-                },
-              ],
-            })),
+            : "No linked wallets. Choose Add Wallet.",
+          components: wallets.slice(0, 5).map(({ address }) => ({
+            type: 1,
+            components: [
+              {
+                type: 2,
+                style: 4,
+                custom_id: "at:remove:" + address,
+                label: "Disconnect " + address,
+              },
+            ],
+          })),
         });
       }
-      if (action === "verify")
-        return await i.editReply(
-          "Open in your wallet browser within 5 minutes. Keep this link private. Only sign for Discord ID " +
-            id +
-            ". No transaction or approval.\n[Verify wallet](" +
-            origin +
-            "/#" +
-            proof.issue(id) +
-            ")",
+      if (action === "paste") {
+        const address = parseAddress(i.fields.getTextInputValue("address"));
+        if (!address)
+          return await i.editReply(
+            "Enter a valid public Ethereum address starting with 0x. Check the spelling and capitalization.",
+          );
+        const saved = await query(
+          `WITH linked AS (
+          INSERT INTO at_holder_addresses(address,discord_id) VALUES($2,$1)
+          ON CONFLICT(address) DO UPDATE SET discord_id=excluded.discord_id WHERE at_holder_addresses.discord_id=excluded.discord_id RETURNING discord_id
+        ) INSERT INTO at_role_users SELECT discord_id FROM linked
+        ON CONFLICT(discord_id) DO UPDATE SET discord_id=excluded.discord_id RETURNING discord_id`,
+          [id, address],
         );
+        if (!saved.length)
+          return await i.editReply(
+            "That address is linked to another account. Contact a moderator if it belongs to you.",
+          );
+        return await i.editReply("Wallet linked.\n" + (await sync(id)));
+      }
       const remove = action.startsWith("remove:")
         ? action.slice(7)
         : i.options?.getString("remove");
       if (remove) {
         const deleted = await query(
-          "DELETE FROM at_verified WHERE discord_id=$1 AND address=$2 RETURNING address",
+          "DELETE FROM at_holder_addresses WHERE discord_id=$1 AND address=$2 RETURNING address",
           [id, remove.trim().toLowerCase()],
         );
         if (!deleted.length)
           return await i.editReply(
-            "That wallet is not verified on your account.",
+            "That wallet is not linked to your account.",
           );
       }
       const users = await query(
@@ -250,7 +248,16 @@ function install(client, pool, guildId, contract) {
   client.once(Events.ClientReady, async () => {
     try {
       await query(
-        "CREATE TABLE IF NOT EXISTS at_role_users(discord_id text PRIMARY KEY); CREATE TABLE IF NOT EXISTS at_verified(address text PRIMARY KEY,discord_id text NOT NULL,verified_at timestamptz DEFAULT now()); CREATE INDEX IF NOT EXISTS at_by_user ON at_verified(discord_id)",
+        `CREATE TABLE IF NOT EXISTS at_role_users(discord_id text PRIMARY KEY);
+        DO $$ BEGIN
+          IF to_regclass('at_holder_addresses') IS NULL THEN
+            CREATE TABLE at_holder_addresses(address text PRIMARY KEY,discord_id text NOT NULL,linked_at timestamptz DEFAULT now());
+            IF to_regclass('at_verified') IS NOT NULL THEN
+              INSERT INTO at_holder_addresses SELECT address,discord_id,verified_at FROM at_verified;
+            END IF;
+          END IF;
+        END $$;
+        CREATE INDEX IF NOT EXISTS at_holder_addresses_user ON at_holder_addresses(discord_id)`,
       );
       ready = true;
       ui.inspect(nft).catch(() => {});
@@ -277,66 +284,12 @@ function install(client, pool, guildId, contract) {
       console.error("Holder verification database setup failed");
     }
   });
-  const page = require("node:fs").readFileSync(__dirname + "/verify.html");
-  createServer(async (req, res) => {
-    res.setHeader("Cache-Control", "no-store");
-    res.setHeader("X-Frame-Options", "DENY");
-    res.setHeader("Referrer-Policy", "no-referrer");
-    res.setHeader(
-      "Content-Security-Policy",
-      "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
-    );
-    function send(code, body) {
-      res.writeHead(code, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end(body);
-    }
-    if (req.method === "GET" && req.url === "/") {
-      res.setHeader("Content-Type", "text/html; charset=utf-8");
-      return res.end(page);
-    }
-    if (
-      !ready ||
-      req.method !== "POST" ||
-      req.headers.origin !== origin ||
-      req.url !== "/proof"
-    )
-      return send(403, "Unavailable");
-    try {
-      let body = "";
-      for await (const part of req) {
-        body += part;
-        if (body.length > 2048) return send(413, "Too large");
-      }
-      const { key, address, sig } = JSON.parse(body);
-      if (!sig) return send(200, proof.message(key, address));
-      const id = proof.consume(key, address, sig);
-      const saved = await query(
-        `WITH linked AS (
-    INSERT INTO at_verified(address,discord_id) VALUES($2,$1)
-    ON CONFLICT(address) DO UPDATE SET verified_at=now() WHERE at_verified.discord_id=excluded.discord_id RETURNING discord_id
-   ) INSERT INTO at_role_users SELECT discord_id FROM linked
-   ON CONFLICT(discord_id) DO UPDATE SET discord_id=excluded.discord_id RETURNING discord_id`,
-        [id, getAddress(address).toLowerCase()],
-      );
-      if (!saved.length)
-        return send(
-          409,
-          "Already linked elsewhere. Disconnect with /holders on the original account.",
-        );
-      try {
-        await sync(id);
-        send(
-          200,
-          "Verified. " +
-            (live ? "Role check complete." : "Preview mode. Roles unchanged.") +
-            " Return to Discord and use /holders.",
-        );
-      } catch {
-        send(200, "Wallet verified. Retry the role check with /holders.");
-      }
-    } catch {
-      send(400, "Verification failed. Start again with /verify.");
-    }
-  }).listen(process.env.PORT || 3000);
 }
-module.exports = { commands, install, challenges, tier, applyTier };
+module.exports = {
+  commands,
+  install,
+  parseAddress,
+  walletForm,
+  tier,
+  applyTier,
+};
